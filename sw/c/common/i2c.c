@@ -2,14 +2,17 @@
 
 #include "dev_access.h"
 
-// Long enough for a byte at 100 kHz with a slow, stretching target.
-#define I2C_TIMEOUT 100000
+// Polls before giving up in software. Kept well above the hardware TIMEOUT
+// (25 ms at reset), so a stuck bus is reported by the controller, which also
+// releases the lines and goes idle, rather than abandoned while still busy.
+#define I2C_TIMEOUT 2000000
 
 static int i2c_cmd(uint32_t base, uint32_t cmd) {
   DEV_WRITE(base + I2C_CMD_REG, cmd);
   for (uint32_t n = 0; n < I2C_TIMEOUT; n++) {
     uint32_t status = DEV_READ(base + I2C_STATUS_REG);
     if (!(status & I2C_STATUS_BUSY)) {
+      if (status & I2C_STATUS_TIMEOUT) return I2C_ERR_TIMEOUT;
       return (status & I2C_STATUS_NACK) ? I2C_ERR_NACK : 0;
     }
   }

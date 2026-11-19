@@ -12,13 +12,19 @@
 //                      WRITE wins if both WRITE and READ are set. A write to
 //                      CMD while BUSY is ignored.
 //   +0x8 STATUS    r   bit 0 BUSY, bit 1 NACK (the target did not ACK the
-//                      last byte written; cleared by the next command).
+//                      last byte written), bit 2 TIMEOUT (SCL was held low too
+//                      long and the command was abandoned). Both are cleared
+//                      by the next command.
 //   +0xC RX        r   last byte read.
+//   +0x10 TIMEOUT  rw  clocks SCL may be held low while the controller waits
+//                      for it, bits [23:0]; reset 1,250,000 (25 ms); 0 = no
+//                      limit. On timeout both lines are released.
 // Other offsets read as 0 and ignore writes.
 //
 // SCL and SDA are open drain: *_oe_o high pulls the line low, low releases it.
 // A target may hold SCL low (clock stretching); the controller waits for SCL
-// to read high before timing the high phase. Arbitration is not supported.
+// to read high before timing the high phase, up to TIMEOUT. Arbitration is not
+// supported.
 module i2c_host #(
   parameter int unsigned AddrWidth = 32,
   parameter int unsigned DataWidth = 32,
@@ -45,6 +51,7 @@ module i2c_host #(
   localparam logic [RegAddr-1:0] CmdReg      = RegAddr'('h4);
   localparam logic [RegAddr-1:0] StatusReg   = RegAddr'('h8);
   localparam logic [RegAddr-1:0] RxReg       = RegAddr'('hC);
+  localparam logic [RegAddr-1:0] TimeoutReg  = RegAddr'('h10);
 
   typedef enum logic [1:0] {
     Idle,
@@ -62,6 +69,8 @@ module i2c_host #(
   logic [7:0]  rx_q, rx_shift_q;
   logic        do_write_q, do_read_q, do_stop_q, nack_q;
   logic        scl_oe_q, sda_oe_q;
+  logic [23:0] timeout_q, held_q;  // limit, and clocks SCL has been held low
+  logic        timeout_flag_q;
 
   // Inputs come from pads, so synchronise them.
   logic [1:0] scl_sync_q, sda_sync_q;
@@ -92,8 +101,9 @@ module i2c_host #(
   //   end of 2: sample SDA (mid-high)  end of 3: pull SCL low
   // SCL is released when quarter 2 starts, so in quarter 2 the timer only runs
   // once SCL reads high: a stretching target still gets a full high phase.
-  logic tick;
-  assign tick = (div_q == 16'd1);
+  logic tick, waiting;
+  assign waiting = (state_q != Idle) && quarter_q == 2'd2 && !scl_in;
+  assign tick    = (div_q == 16'd1) && !waiting;
 
   // The next state after a finished START or byte.
   function automatic state_e after_start(logic wr, logic rd, logic stop);
@@ -118,10 +128,17 @@ module i2c_host #(
       nack_q     <= 1'b0;
       scl_oe_q   <= 1'b0;
       sda_oe_q   <= 1'b0;
+      timeout_q  <= 24'd1_250_000;
+      held_q     <= '0;
+      timeout_flag_q <= 1'b0;
     end else begin
       if (device_req_i && device_we_i && reg_addr == PrescaleReg && &device_be_i[1:0]) begin
         prescale_q <= (device_wdata_i[15:0] == '0) ? 16'd1 : device_wdata_i[15:0];
       end
+      if (device_req_i && device_we_i && reg_addr == TimeoutReg && &device_be_i[2:0]) begin
+        timeout_q <= device_wdata_i[23:0];
+      end
+      held_q <= waiting ? held_q + 24'd1 : '0;
 
       if (state_q == Idle) begin
         div_q     <= prescale_q;
@@ -131,6 +148,7 @@ module i2c_host #(
           do_read_q  <= device_wdata_i[11] & ~device_wdata_i[10];
           do_stop_q  <= device_wdata_i[9];
           nack_q     <= 1'b0;
+          timeout_flag_q <= 1'b0;
           bit_q      <= '0;
           // Read: release SDA for 8 bits, then drive the requested ACK.
           shift_q    <= device_wdata_i[10] ? {device_wdata_i[7:0], 1'b1}
@@ -141,8 +159,14 @@ module i2c_host #(
             state_q <= after_start(device_wdata_i[10], device_wdata_i[11], device_wdata_i[9]);
           end
         end
+      end else if (waiting && timeout_q != '0 && held_q >= timeout_q) begin
+        // SCL held low too long: give up, release both lines.
+        state_q        <= Idle;
+        scl_oe_q       <= 1'b0;
+        sda_oe_q       <= 1'b0;
+        timeout_flag_q <= 1'b1;
       end else if (!tick) begin
-        if (!(quarter_q == 2'd2 && !scl_in)) div_q <= div_q - 16'd1;
+        if (!waiting) div_q <= div_q - 16'd1;
       end else begin
         div_q     <= prescale_q;
         quarter_q <= quarter_q + 2'd1;
@@ -214,7 +238,8 @@ module i2c_host #(
       if (device_req_i && !device_we_i) begin
         unique case (reg_addr)
           PrescaleReg: device_rdata_o <= {(DataWidth-16)'('0), prescale_q};
-          StatusReg:   device_rdata_o <= {(DataWidth-2)'('0), nack_q, busy};
+          StatusReg:   device_rdata_o <= {(DataWidth-3)'('0), timeout_flag_q, nack_q, busy};
+          TimeoutReg:  device_rdata_o <= {(DataWidth-24)'('0), timeout_q};
           RxReg:       device_rdata_o <= {(DataWidth-8)'('0), rx_q};
           default:     device_rdata_o <= '0;
         endcase

@@ -29,6 +29,8 @@ Phase 1 of 6, working towards the month-2 review.
 - [x] Timer, PWM and SPI tested: block testbenches and a whole-system firmware test, both in CI ([testing](doc/testing.md))
 - [x] I²C master and XADC interface written and tested the same way
 - [x] Timer, SPI, I²C and XADC checked on the board (`periph_test`: ALL PASS); PWM has no board measurement yet
+- [x] Step/dir motion generator for four axes, tested in simulation (block test and firmware)
+- [ ] Motion checked on the board
 
 ## Repository layout
 

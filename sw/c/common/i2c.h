@@ -8,6 +8,7 @@
 #define I2C_CMD_REG 0x4
 #define I2C_STATUS_REG 0x8
 #define I2C_RX_REG 0xC
+#define I2C_TIMEOUT_REG 0x10  // clocks SCL may be held low; reset 25 ms
 
 // CMD bits. One command runs START, then WRITE or READ, then STOP, skipping
 // any that are not set.
@@ -19,13 +20,14 @@
 
 #define I2C_STATUS_BUSY (1 << 0)
 #define I2C_STATUS_NACK (1 << 1)
+#define I2C_STATUS_TIMEOUT (1 << 2)  // SCL held low past TIMEOUT; bus released
 
 // Quarter-period prescale for a given SCL rate.
 #define I2C_PRESCALE(sysclk, scl_hz) ((sysclk) / (4 * (scl_hz)))
 
 // Error codes. Functions return 0 on success.
 #define I2C_ERR_NACK -1     // no ACK from the target
-#define I2C_ERR_TIMEOUT -2  // controller still busy (SCL held low?)
+#define I2C_ERR_TIMEOUT -2  // SCL held low: the controller gave up (or never finished)
 
 void i2c_init(uint32_t base, uint32_t prescale);
 

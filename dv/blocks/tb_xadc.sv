@@ -1,6 +1,7 @@
 // Block test for the XADC interface at XADC_BASE, against a DRP model.
 // Registers: +0 TEMP, +4 VCCINT, +8 VCCAUX, +C VCCBRAM, +10 VPVN, +14 FLAGS,
-// +18 SCANS. All read-only.
+// +18 SCANS, aux channels at +40+4n. All read-only. Built with aux channels 0
+// and 2 enabled, so a pass is eight DRP reads.
 module tb_xadc;
   logic        clk = 1'b0, rst_n = 1'b0;
   logic        req = 1'b0, we = 1'b0;
@@ -23,7 +24,10 @@ module tb_xadc;
   logic [6:0]  daddr;
   logic [15:0] dout;
 
-  xadc_host dut (
+  localparam logic [15:0] AuxMask = 16'h0005;
+  localparam int          PassReads = 8;
+
+  xadc_host #(.AuxMask(AuxMask)) dut (
     .clk_i          (clk),
     .rst_ni         (rst_n),
     .device_req_i   (req),
@@ -51,7 +55,7 @@ module tb_xadc;
   // Only status registers may be read: the configuration (0x40 and up) and
   // anything unexpected must be left alone.
   int bad_addr = 0;
-  always @(posedge clk) if (rst_n && den && !(daddr inside {7'h00, 7'h01, 7'h02, 7'h03, 7'h06, 7'h3F})) bad_addr++;
+  always @(posedge clk) if (rst_n && den && !(daddr inside {7'h00, 7'h01, 7'h02, 7'h03, 7'h06, 7'h3F, 7'h10, 7'h12})) bad_addr++;
 
   task automatic wait_scans(input int n);
     logic [31:0] r0, r;
@@ -85,11 +89,26 @@ module tb_xadc;
       check(r == 32'hA000 + i * 32'h111, $sformatf("%s = %h after update", Name[i], r));
     end
 
-    // A pass costs six DRP reads of Latency + 2 clocks: SCANS keeps counting.
+    // Aux channels: enabled ones read the model, the rest read 0.
+    xadc.regs[7'h10] = 16'h1230;
+    xadc.regs[7'h12] = 16'h4560;
+    xadc.regs[7'h11] = 16'h7770;  // not enabled: must never be read
+    wait_scans(2);
+    bus_read(Base + 32'h40, r);
+    check(r == 32'h1230, $sformatf("VAUX0 = %h, want 1230", r));
+    bus_read(Base + 32'h48, r);
+    check(r == 32'h4560, $sformatf("VAUX2 = %h, want 4560", r));
+    bus_read(Base + 32'h44, r);
+    check(r == 0, $sformatf("VAUX1 (not enabled) = %h, want 0", r));
+    bus_read(Base + 32'h7C, r);
+    check(r == 0, "VAUX15 (not enabled) reads non-zero");
+
+    // SCANS keeps counting: a DRP read costs Latency plus 2 to 4 clocks of
+    // handshake, so 560 clocks hold between 7 and 10 passes of 8 reads.
     bus_read(Base + 32'h18, s0);
-    repeat (6 * 7 * 10) @(negedge clk);
+    repeat (PassReads * 70) @(negedge clk);
     bus_read(Base + 32'h18, s1);
-    check(s1 - s0 >= 9 && s1 - s0 <= 11, $sformatf("%0d passes in 420 clocks, want about 10", s1 - s0));
+    check(s1 - s0 >= 7 && s1 - s0 <= 10, $sformatf("%0d passes in %0d clocks, want 7 to 10", s1 - s0, PassReads * 70));
 
     // Writes are ignored, unused offsets read 0, reads never stall.
     bus_write(Base, 32'hFFFF_FFFF);
@@ -103,9 +122,9 @@ module tb_xadc;
     check(xadc.reset_dens == 0, $sformatf("DEN high on %0d clocks during reset", xadc.reset_dens));
     check(xadc.protocol_errs == 0, $sformatf("%0d DEN pulses while a read was pending", xadc.protocol_errs));
     check(bad_addr == 0, $sformatf("%0d DRP reads outside the status registers", bad_addr));
-    // Every pass is exactly six DRP reads (one more may be in flight).
+    // Every pass is exactly PassReads DRP reads (one more pass may be in flight).
     bus_read(Base + 32'h18, r);
-    check(xadc.reads >= 6 * r && xadc.reads <= 6 * r + 6,
+    check(xadc.reads >= PassReads * r && xadc.reads <= PassReads * r + PassReads,
           $sformatf("%0d DRP reads for %0d passes", xadc.reads, r));
 
     finish("tb_xadc");

@@ -23,6 +23,7 @@ filesets:
       - rtl/system/spi_top.sv
       - rtl/system/i2c_host.sv
       - rtl/system/xadc_host.sv
+      - rtl/system/motion.sv
     file_type: systemVerilogSource
 
 targets:

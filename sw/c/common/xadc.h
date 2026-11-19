@@ -13,6 +13,7 @@
 #define XADC_VPVN 0x10
 #define XADC_FLAGS 0x14
 #define XADC_SCANS 0x18
+#define XADC_VAUX(n) (0x40 + 4 * (n))  // only channels enabled in the build
 
 // The 12-bit conversion result sits in bits [15:4].
 static inline uint32_t xadc_code(uint32_t base, uint32_t reg) {
@@ -27,6 +28,12 @@ static inline int32_t xadc_temp_mc(uint32_t base) {
 // Supply voltage in millivolts: code * 3 V / 4096. For VCCINT, VCCAUX, VCCBRAM.
 static inline uint32_t xadc_supply_mv(uint32_t base, uint32_t reg) {
   return (xadc_code(base, reg) * 3000u) / 4096u;
+}
+
+// Input voltage in millivolts for VP/VN or an aux channel: code * 1 V / 4096.
+// On the Boolean Board VP/VN is the potentiometer (0 to 1.0 V).
+static inline uint32_t xadc_input_mv(uint32_t base, uint32_t reg) {
+  return (xadc_code(base, reg) * 1000u) / 4096u;
 }
 
 // Passes the block has made over all registers; use it to wait for fresh data.

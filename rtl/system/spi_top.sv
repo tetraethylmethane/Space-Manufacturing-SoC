@@ -9,7 +9,8 @@ module spi_top #(
   parameter bit CPHA                    = 0,
   parameter int unsigned AddrWidth      = 32,
   parameter int unsigned DataWidth      = 32,
-  parameter int unsigned RegAddr        = 12
+  parameter int unsigned RegAddr        = 12,
+  parameter int unsigned NumCs          = 4
 ) (
     input  logic clk_i,
     input  logic rst_ni,
@@ -25,6 +26,7 @@ module spi_top #(
     input  logic spi_rx_i,
     output logic spi_tx_o,
     output logic sck_o,
+    output logic [NumCs-1:0] cs_no,  // chip selects, active low, set by software
 
     output logic [7:0] byte_data_o
   );
@@ -32,6 +34,10 @@ module spi_top #(
   localparam logic [RegAddr-1:0] SpiTxReg     = RegAddr'('h0);
   localparam logic [RegAddr-1:0] SpiStatusReg = RegAddr'('h4);
   localparam logic [RegAddr-1:0] SpiRxReg     = RegAddr'('h8);
+  localparam logic [RegAddr-1:0] SpiDivReg    = RegAddr'('hC);
+  localparam logic [RegAddr-1:0] SpiCsReg     = RegAddr'('h10);
+
+
 
   logic [RegAddr-1:0] reg_addr;
 
@@ -61,6 +67,30 @@ module spi_top #(
 
   // We have 1kB space for SPI related registers, ignore top address bits.
   assign reg_addr = device_addr_i[RegAddr-1:0];
+
+  // SCK half period in clocks (reset: 2, i.e. 12.5 MHz from 50 MHz) and the
+  // chip-select pins. Firmware changes the divider only while TX is empty.
+  localparam logic [7:0] DivReset = 8'(ClockFrequency / BaudRate / 2);
+  logic [7:0]       div_q;
+  logic [NumCs-1:0] cs_q;
+  logic             read_div_q, read_cs_q;
+
+  always_ff @(posedge clk_i or negedge rst_ni) begin
+    if (!rst_ni) begin
+      div_q      <= DivReset;
+      cs_q       <= '1;
+      read_div_q <= 1'b0;
+      read_cs_q  <= 1'b0;
+    end else begin
+      read_div_q <= device_req_i & ~device_we_i & (reg_addr == SpiDivReg);
+      read_cs_q  <= device_req_i & ~device_we_i & (reg_addr == SpiCsReg);
+      if (device_req_i & device_we_i & device_be_i[0]) begin
+        if (reg_addr == SpiDivReg) div_q <= (device_wdata_i[7:0] == '0) ? 8'd1 : device_wdata_i[7:0];
+        if (reg_addr == SpiCsReg)  cs_q  <= device_wdata_i[NumCs-1:0];
+      end
+    end
+  end
+  assign cs_no = cs_q;
 
   // FIFO depth signal gives the current valid elements in the FIFO, zero means it's empty.
   // This will be used in software to indicate whenever we see an empty
@@ -106,6 +136,10 @@ module spi_top #(
       device_rdata_o = {(DataWidth-3)'('0), rx_valid_q, tx_fifo_empty, tx_fifo_full};
     end else if (read_rx_q) begin
       device_rdata_o = {(DataWidth-8)'('0), rx_q};
+    end else if (read_div_q) begin
+      device_rdata_o = {(DataWidth-8)'('0), div_q};
+    end else if (read_cs_q) begin
+      device_rdata_o = {(DataWidth-NumCs)'('0), cs_q};
     end
   end
   assign byte_data_o = rx_byte;
@@ -133,8 +167,6 @@ module spi_top #(
   );
 
   spi_host #(
-    .ClockFrequency ( ClockFrequency ),
-    .BaudRate       ( BaudRate       ),
     .CPOL           ( CPOL           ),
     .CPHA           ( CPHA           )
   ) u_spi_host (
@@ -144,6 +176,8 @@ module spi_top #(
     .spi_rx_i(spi_rx_i), // Data received from SPI device
     .spi_tx_o(spi_tx_o), // Data transmitted to SPI device
     .sck_o   (sck_o), // Serial clock output
+
+    .half_period_i(div_q),
 
     .start_i       (tx_fifo_rvalid), // Starts SPI as long as we have a valid FIFO data.
     .byte_data_i   (tx_fifo_rdata), // 8-bit data, from FIFO possibly

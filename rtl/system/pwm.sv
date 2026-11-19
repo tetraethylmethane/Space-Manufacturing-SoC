@@ -11,6 +11,8 @@ module pwm #(
   // To produce an always-on signal, you will need to make pulse_width_i > max_counter_i.
   input  logic [CtrSize-1:0] pulse_width_i,
   input  logic [CtrSize-1:0] max_counter_i,
+  // The counter advances only on clocks with tick_i set (the prescaler).
+  input  logic               tick_i,
 
   output logic modulated_o
 );
@@ -26,10 +28,12 @@ module pwm #(
       modulated_o <= 'b0;
     end else begin
       // Wrap the counter once it gets to the maximum.
-      if (counter < max_counter_i) begin
-        counter <= counter + 1;
-      end else begin
-        counter <= 0;
+      if (tick_i) begin
+        if (counter < max_counter_i) begin
+          counter <= counter + 1;
+        end else begin
+          counter <= 0;
+        end
       end
       // Set output to high for pulse_width_i/max_counter_i amount of time.
       if (pulse_width_i > counter) begin

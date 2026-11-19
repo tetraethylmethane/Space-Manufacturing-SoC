@@ -13,4 +13,11 @@ typedef uint32_t* pwm_t;
 
 void set_pwm(pwm_t pwm, uint32_t counter, uint32_t pulse_width);
 
+// Prescaler of channel `index` at PWM base `addr`: the channel's counter
+// advances once every prescale + 1 clocks. PWM frequency is
+// clock / ((prescale + 1) * (counter + 1)); prescale 19530 with counter 255
+// gives 10 Hz, slow enough for a solid-state relay.
+#define PWM_PRESCALE_OFFSET 0x400
+void set_pwm_prescale(uint32_t addr, uint32_t index, uint16_t prescale);
+
 #endif

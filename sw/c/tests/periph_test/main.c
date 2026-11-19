@@ -1,4 +1,4 @@
-// Peripheral test: timer, PWM, SPI, I2C and XADC, run on the whole system.
+// Peripheral test: timer, PWM, SPI, I2C, XADC and motion, run on the whole system.
 //
 // Prints "PASS <block>" or "FAIL <block>: <reason>" per block over the UART,
 // then "periph_test: ALL PASS" or "periph_test: FAILED".
@@ -6,14 +6,16 @@
 // The simulation build (periph_test_sim) relies on the loopbacks in
 // dv/verilator/top_verilator.sv: SPI MOSI drives MISO, PWM channels 0-7
 // drive the GPIO inputs, an EEPROM-like I2C target answers at 0x50, and an
-// XADC model returns fixed readings (45.0 C, 1.00 V, 1.80 V, 1.00 V). It
-// halts the simulator when done.
+// XADC model returns fixed readings (45.0 C, 1.00 V, 1.80 V, 1.00 V), and GPIO
+// output 15 drives the X endstop. It halts the simulator when done.
 //
 // The board build (periph_test) needs a jumper from PMODA pin 1 (MOSI) to
 // pin 2 (MISO). It skips the PWM measurement (the GPIO inputs are switches
 // there). With nothing on the I2C pins it only checks that an empty address
 // gets no ACK, which fails if SCL or SDA is stuck low. The XADC readings must
-// be within the Spartan-7 operating ranges. Afterwards it keeps running: the timer interrupt toggles LED 4
+// be within the Spartan-7 operating ranges. The motion test runs without
+// motors (STEP/DIR are on PMODB) and skips the endstop, which is not wired.
+// Afterwards it keeps running: the timer interrupt toggles LED 4
 // once a second and prints the tick count, and the RGB LEDs fade.
 
 #include <stdbool.h>
@@ -21,6 +23,7 @@
 #include "demo_system.h"
 #include "dev_access.h"
 #include "i2c.h"
+#include "motion.h"
 #include "pwm.h"
 #include "spi.h"
 #include "timer.h"
@@ -177,7 +180,10 @@ static void test_pwm(void) {
   for (int i = 0; i < 8; i++) {
     set_pwm(PWM_FROM_ADDR_AND_INDEX(PWM_BASE, i), PWM_MAX, width[i]);
   }
-  wait_cycles(1000);
+  // Channel 3 runs 10 times slower through its prescaler; its duty cycle must
+  // not change (period 1,000 clocks instead of 100).
+  set_pwm_prescale(PWM_BASE, 3, 9);
+  wait_cycles(2000);
 
   for (int n = 0; n < PWM_SAMPLES; n++) {
     uint32_t in = read_gpio(GPIO_IN);
@@ -195,6 +201,7 @@ static void test_pwm(void) {
   for (int i = 0; i < 8; i++) {
     set_pwm(PWM_FROM_ADDR_AND_INDEX(PWM_BASE, i), 0, 0);
   }
+  set_pwm_prescale(PWM_BASE, 3, 0);
   if (failures == before) pass("pwm");
 }
 #endif
@@ -217,6 +224,31 @@ static void test_spi(void) {
       break;
     }
   }
+
+  // Thermocouple rate (DIV 6, 4.17 MHz): the loopback must still work, and
+  // bytes must take longer than at the reset rate.
+  uint32_t t_fast = get_mcycle();
+  for (uint32_t v = 0; v < 32; v++) spi_xfer_byte(&spi, v, 10000);
+  t_fast = get_mcycle() - t_fast;
+  spi_set_div(&spi, 6);
+  uint32_t t_slow = get_mcycle();
+  for (uint32_t v = 0; v < 32; v++) {
+    int r = spi_xfer_byte(&spi, v * 7, 10000);
+    if (r != (int)((v * 7) & 0xFF)) {
+      fail("spi", "loopback at DIV 6", r, (v * 7) & 0xFF);
+      break;
+    }
+  }
+  t_slow = get_mcycle() - t_slow;
+  // 8 more clocks per bit; the per-byte software overhead is the same.
+  if (t_slow < t_fast + 32 * 8 * 8) fail("spi", "DIV 6 not slower than DIV 2", t_slow, t_fast);
+  spi_set_div(&spi, 2);
+
+  // Chip selects: one low at a time, all high when deselected.
+  spi_select(&spi, 1);
+  if (DEV_READ(SPI0_BASE + SPI_CS_REG) != 0xD) fail("spi", "CS1 select", DEV_READ(SPI0_BASE + SPI_CS_REG), 0xD);
+  spi_select(&spi, -1);
+  if (DEV_READ(SPI0_BASE + SPI_CS_REG) != 0xF) fail("spi", "deselect", DEV_READ(SPI0_BASE + SPI_CS_REG), 0xF);
   if (failures == before) pass("spi");
 }
 
@@ -294,8 +326,78 @@ static void test_xadc(void) {
   putdec(vaux);
   puts(" mV, VCCBRAM ");
   putdec(vbram);
+  puts(" mV, VP/VN (pot) ");
+  putdec(xadc_input_mv(XADC_BASE, XADC_VPVN));
   puts(" mV\n");
+#ifdef PERIPH_TEST_SIM
+  check_range("VP/VN (mV)", xadc_input_mv(XADC_BASE, XADC_VPVN), 245, 255);
+#endif
   if (failures == before) pass("xadc");
+}
+
+// --------------------------------------------------------------- motion ---
+
+static void test_motion(void) {
+  int before = failures;
+  for (int a = 0; a < MOTION_AXES; a++) {
+    motion_config(a, 0);
+    motion_set_position(a, 0);
+  }
+
+  // 200 steps at 1000 clocks: 200,000 clocks from RUN to the last step.
+  motion_run(0);
+  motion_push(0, 1000, 0, 200, 1);
+  uint32_t t0 = get_mcycle();
+  motion_run(1);
+  if (motion_wait_idle(1000000)) fail("motion", "constant move did not finish", 0, 0);
+  uint32_t t = get_mcycle() - t0;
+  if (!within(t, 200000, 2000)) fail("motion", "constant move clocks", t, 200000);
+  if (motion_position(0) != 200) fail("motion", "X position", motion_position(0), 200);
+
+  // Coordinated, accelerating moves on all four axes, started together:
+  // each axis must end exactly where its segments say.
+  motion_run(0);
+  motion_push(0, 4000, -50, 40, 0);    // X back 40, speeding up
+  motion_push(1, 3000, 0, 30, 1);      // Y forward 30
+  motion_push(2, 1000, 0, 0, 1);       // Z dwells, then forward 10
+  motion_push(2, 2000, 20, 10, 1);
+  motion_push(3, 600, 0, 100, 1);      // E forward 100 then back 25
+  motion_push(3, 600, 0, 25, 0);
+  motion_run(1);
+  if (motion_wait_idle(2000000)) fail("motion", "coordinated move did not finish", 0, 0);
+  const int32_t want[MOTION_AXES] = {160, 30, 10, 75};
+  for (int a = 0; a < MOTION_AXES; a++) {
+    if (motion_position(a) != want[a]) fail("motion", "position after coordinated move", motion_position(a), want[a]);
+  }
+
+  // A full queue refuses the next segment instead of dropping it silently.
+  motion_run(0);
+  int pushed = 0;
+  while (motion_push(1, 1000, 0, 1, 1) == 0 && pushed < 100) pushed++;
+  if (pushed != MOTION_QUEUE_DEPTH) fail("motion", "segments accepted by an empty queue", pushed, MOTION_QUEUE_DEPTH);
+  motion_abort();
+  if (!(motion_status(1) & MOTION_STATUS_EMPTY)) fail("motion", "abort left the queue full", motion_status(1), 0);
+
+#ifdef PERIPH_TEST_SIM
+  // Hardware endstop on X (GPIO 15 in simulation): moving towards it stops at
+  // once and flags; nothing is stepped while it stays active.
+  motion_config(0, MOTION_CONFIG_ENDSTOP_STOP | MOTION_CONFIG_ENDSTOP_HIGH);
+  motion_set_position(0, 0);
+  motion_push(0, 500, 0, 1000, 0);
+  motion_run(1);
+  wait_cycles(500 * 20 + 100);
+  set_outputs(GPIO_OUT, 1 << 15);
+  wait_cycles(5000);
+  int32_t p = motion_position(0);
+  uint32_t st = motion_status(0);
+  if (!(st & MOTION_STATUS_ENDSTOP) || (st & MOTION_STATUS_ACTIVE)) fail("motion", "endstop did not stop X", st, 0);
+  if (p > -15 || p < -25) fail("motion", "X steps before the endstop", (uint32_t)-p, 20);
+  set_outputs(GPIO_OUT, 0);
+  DEV_WRITE(MOTION_AXIS(0) + MOTION_STATUS, MOTION_STATUS_ENDSTOP);
+  motion_config(0, 0);
+#endif
+  motion_run(0);
+  if (failures == before) pass("motion");
 }
 
 // ----------------------------------------------------------------- main ---
@@ -309,6 +411,7 @@ int main(void) {
   test_spi();
   test_i2c();
   test_xadc();
+  test_motion();
   puts(failures ? "periph_test: FAILED\n" : "periph_test: ALL PASS\n");
 
 #ifdef PERIPH_TEST_SIM

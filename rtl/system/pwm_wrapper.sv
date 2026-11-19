@@ -3,6 +3,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // This wrapper instantiates a series of PWMs and distributes requests from the device bus.
+//
+// Channel n: pulse width at +8n, counter maximum at +8n+4 (period max+1 ticks),
+// prescaler at +0x400+4n (one tick every prescale+1 clocks; reset 0). PWM
+// frequency = clock / ((prescale+1) * (max+1)): about 195 kHz at the reset
+// values, down to about 3 Hz for heaters switched by relays. Write-only.
 module pwm_wrapper #(
   parameter int PwmWidth     = 12,
   parameter int PwmCtrSize   = 8,
@@ -26,6 +31,11 @@ module pwm_wrapper #(
 );
 
   localparam int unsigned AddrWidth = 10;
+
+  // Bits 11:10 select the block: 0 width and maximum, 1 prescalers.
+  logic sel_ctr, sel_pre;
+  assign sel_ctr = device_addr_i[11:10] == 2'b00;
+  assign sel_pre = device_addr_i[11:10] == 2'b01;
   localparam int unsigned PwmIdxOffset = $clog2(BusAddrWidth / 8) + 1;
   localparam int unsigned PwmIdxWidth = AddrWidth - PwmIdxOffset;
 
@@ -37,6 +47,8 @@ module pwm_wrapper #(
     logic counter_en;
     logic pulse_width_en;
     logic [PwmIdxWidth-1:0] pwm_idx;
+    logic [15:0] prescale_q, tick_cnt_q;
+    logic        prescale_en, tick;
 
     assign pwm_idx = i;
 
@@ -44,10 +56,10 @@ module pwm_wrapper #(
     assign data_d         = device_wdata_i[PwmCtrSize-1:0]; // Only take PwmCtrSize LSBs.
     // Each PWM has a 64-bit block. The most significant 32 bits are the counter and the least
     // significant 32 bits are the pulse width.
-    assign counter_en     = device_req_i & device_we_i
+    assign counter_en     = device_req_i & device_we_i & sel_ctr
                                          & (device_addr_i[AddrWidth-1:PwmIdxOffset] == pwm_idx)
                                          & device_addr_i[PwmIdxOffset-1];
-    assign pulse_width_en = device_req_i & device_we_i
+    assign pulse_width_en = device_req_i & device_we_i & sel_ctr
                                          & (device_addr_i[AddrWidth-1:PwmIdxOffset] == pwm_idx)
                                          & ~device_addr_i[PwmIdxOffset-1];
 
@@ -64,6 +76,21 @@ module pwm_wrapper #(
         end
       end
     end
+    // Prescaler: one tick every prescale_q + 1 clocks.
+    assign prescale_en = device_req_i & device_we_i & sel_pre
+                         & (device_addr_i[AddrWidth-1:2] == (AddrWidth-2)'(i));
+    assign tick        = (tick_cnt_q == '0);
+
+    always_ff @(posedge clk_i or negedge rst_ni) begin
+      if (!rst_ni) begin
+        prescale_q <= '0;
+        tick_cnt_q <= '0;
+      end else begin
+        if (prescale_en) prescale_q <= device_wdata_i[15:0];
+        tick_cnt_q <= tick ? prescale_q : tick_cnt_q - 16'd1;
+      end
+    end
+
     pwm #(
       .CtrSize( PwmCtrSize )
     ) u_pwm (
@@ -71,6 +98,7 @@ module pwm_wrapper #(
       .rst_ni       (rst_ni),
       .pulse_width_i(pulse_width_q),
       .max_counter_i(counter_q),
+      .tick_i       (tick),
       .modulated_o  (pwm_o[i])
     );
   end : gen_pwm

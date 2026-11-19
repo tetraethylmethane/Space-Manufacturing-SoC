@@ -16,13 +16,17 @@ module top_boolean (
   output              SPI_MOSI,
   input               SPI_MISO,
   output              SPI_SCK,
+  output [1:0]        SPI_CS_N,
   inout               I2C_SCL,
-  inout               I2C_SDA
+  inout               I2C_SDA,
+  output [3:0]        MOTION_STEP,
+  output [3:0]        MOTION_DIR
 );
   parameter SRAMInitFile = "";
 
   logic clk_sys, rst_sys_n;
   logic i2c_scl_oe, i2c_sda_oe;
+  logic [1:0] unused_spi_cs;  // CS2 and CS3 have no pins yet
 
   // I2C pads are open drain: pull low or let the pull-up win.
   assign I2C_SCL = i2c_scl_oe ? 1'b0 : 1'bz;
@@ -49,11 +53,18 @@ module top_boolean (
     .spi_rx_i(SPI_MISO),
     .spi_tx_o(SPI_MOSI),
     .spi_sck_o(SPI_SCK),
+    .spi_cs_no({unused_spi_cs, SPI_CS_N}),
 
     .i2c_scl_i(I2C_SCL),
     .i2c_scl_oe_o(i2c_scl_oe),
     .i2c_sda_i(I2C_SDA),
     .i2c_sda_oe_o(i2c_sda_oe),
+
+    // Enables and endstops are not pinned yet; endstops read inactive.
+    .motion_step_o(MOTION_STEP),
+    .motion_dir_o(MOTION_DIR),
+    .motion_en_o(),
+    .motion_endstop_i(4'b0000),
 
     .trst_ni(1'b1),
     .tms_i(),

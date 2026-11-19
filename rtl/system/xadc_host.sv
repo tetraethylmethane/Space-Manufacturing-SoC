@@ -12,13 +12,19 @@
 //   +0x10 VPVN     dedicated analogue input VP-VN, 0 to 1 V (code / 4096)
 //   +0x14 FLAGS    XADC flag register (alarms, over-temperature)
 //   +0x18 SCANS    number of complete passes over the registers above
+//   +0x40 + 4n     auxiliary input VAUXn (0 to 1 V, code / 4096), for each n
+//                  set in AuxMask; other aux offsets read 0
+//
+// The board's potentiometer (R181, 0 to 1.0 V) is wired to VP/VN.
+// AuxMask must match the XADC's sequencer setting (INIT_49) and the pins.
 //
 // The DRP side connects to the XADC primitive on the FPGA and to a model in
 // simulation (see ibex_demo_system.sv).
 module xadc_host #(
   parameter int unsigned AddrWidth = 32,
   parameter int unsigned DataWidth = 32,
-  parameter int unsigned RegAddr   = 12
+  parameter int unsigned RegAddr   = 12,
+  parameter logic [15:0] AuxMask   = 16'h0000
 ) (
   input  logic clk_i,
   input  logic rst_ni,
@@ -38,13 +44,41 @@ module xadc_host #(
   input  logic [15:0] drp_do_i
 );
 
-  localparam int NumRegs = 6;
-  // DRP status register addresses, in bus order.
-  localparam logic [6:0] DrpAddr [NumRegs] = '{7'h00, 7'h01, 7'h02, 7'h06, 7'h03, 7'h3F};
+  localparam int NumBase = 6;
+  localparam int NumAux  = $countones(AuxMask);
+  localparam int NumRegs = NumBase + NumAux;
+  localparam int IdxW    = $clog2(NumRegs);
 
-  logic [15:0] shadow_q [NumRegs];
-  logic [31:0] scans_q;
-  logic [2:0]  idx_q;
+  typedef logic [6:0]      addr_list_t [NumRegs];
+  typedef logic [IdxW-1:0] slot_list_t [16];
+
+  // DRP addresses in polling order: the six status registers in bus order,
+  // then each enabled aux channel (DRP 0x10 + n).
+  function automatic addr_list_t make_addrs();
+    addr_list_t a;
+    int k = NumBase;
+    a[0] = 7'h00; a[1] = 7'h01; a[2] = 7'h02; a[3] = 7'h06; a[4] = 7'h03; a[5] = 7'h3F;
+    for (int n = 0; n < 16; n++) if (AuxMask[n]) begin a[k] = 7'(32'h10 + n); k++; end
+    return a;
+  endfunction
+
+  // Shadow slot of each aux channel (unused for channels not in AuxMask).
+  function automatic slot_list_t make_slots();
+    slot_list_t s;
+    int k = NumBase;
+    for (int n = 0; n < 16; n++) begin
+      s[n] = IdxW'(k);
+      if (AuxMask[n]) k++;
+    end
+    return s;
+  endfunction
+
+  localparam addr_list_t DrpAddr = make_addrs();
+  localparam slot_list_t AuxSlot = make_slots();
+
+  logic [15:0]     shadow_q [NumRegs];
+  logic [31:0]     scans_q;
+  logic [IdxW-1:0] idx_q;
   logic        wait_q, den_q;
   logic [4:0]  start_q;
 
@@ -71,11 +105,11 @@ module xadc_host #(
     end else if (drp_rdy_i) begin
       shadow_q[idx_q] <= drp_do_i;
       wait_q          <= 1'b0;
-      if (idx_q == 3'(NumRegs - 1)) begin
+      if (idx_q == IdxW'(NumRegs - 1)) begin
         idx_q   <= '0;
         scans_q <= scans_q + 32'd1;
       end else begin
-        idx_q <= idx_q + 3'd1;
+        idx_q <= idx_q + 1'b1;
       end
     end
   end
@@ -96,10 +130,12 @@ module xadc_host #(
       device_rvalid_o <= device_req_i;
       device_rdata_o  <= '0;
       if (device_req_i && !device_we_i) begin
-        if (word < (RegAddr-2)'(NumRegs)) begin
-          device_rdata_o <= {16'h0, shadow_q[word[2:0]]};
-        end else if (word == (RegAddr-2)'(NumRegs)) begin
+        if (word < (RegAddr-2)'(NumBase)) begin
+          device_rdata_o <= {16'h0, shadow_q[IdxW'(word)]};
+        end else if (word == (RegAddr-2)'(NumBase)) begin
           device_rdata_o <= scans_q;
+        end else if (word[RegAddr-3:4] == (RegAddr-6)'(1) && AuxMask[word[3:0]]) begin
+          device_rdata_o <= {16'h0, shadow_q[AuxSlot[word[3:0]]]};
         end
       end
     end

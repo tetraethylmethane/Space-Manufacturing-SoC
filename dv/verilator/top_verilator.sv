@@ -25,6 +25,14 @@ module top_verilator #(
   assign i2c_scl = ~(i2c_scl_oe | tgt_scl_low);
   assign i2c_sda = ~(i2c_sda_oe | tgt_sda_low);
 
+  // Motion: the pins are checked by the block test; here GPIO output 15 drives
+  // the X endstop so the firmware can test the hardware stop.
+  logic [3:0]  motion_step, motion_dir, motion_endstop;
+  logic [15:0] gp_out;
+  assign motion_endstop = {3'b000, gp_out[15]};
+  logic        unused_motion;
+  assign unused_motion = ^{motion_step, motion_dir, gp_out[14:0]};
+
   i2c_target #(.Addr(7'h50)) u_i2c_target (
     .clk_i,
     .rst_ni,
@@ -62,15 +70,20 @@ module top_verilator #(
 
     // Remaining IO
     .gp_i      (pwm[7:0]),
-    .gp_o      ( ),
+    .gp_o      (gp_out),
     .pwm_o     (pwm),
     .spi_rx_i  (spi_loop),
     .spi_tx_o  (spi_loop),
     .spi_sck_o ( ),
+    .spi_cs_no ( ),
     .i2c_scl_i   (i2c_scl),
     .i2c_scl_oe_o(i2c_scl_oe),
     .i2c_sda_i   (i2c_sda),
-    .i2c_sda_oe_o(i2c_sda_oe)
+    .i2c_sda_oe_o(i2c_sda_oe),
+    .motion_step_o   (motion_step),
+    .motion_dir_o    (motion_dir),
+    .motion_en_o     ( ),
+    .motion_endstop_i(motion_endstop)
   );
 
   // Virtual UART

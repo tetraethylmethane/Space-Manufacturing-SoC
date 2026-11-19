@@ -70,9 +70,26 @@ set_property -dict {PACKAGE_PIN U11 IOSTANDARD LVCMOS33} [get_ports {UART_TX}]
 set_property -dict {PACKAGE_PIN B13 IOSTANDARD LVCMOS33} [get_ports {SPI_MOSI}]
 set_property -dict {PACKAGE_PIN A13 IOSTANDARD LVCMOS33 PULLUP TRUE} [get_ports {SPI_MISO}]
 set_property -dict {PACKAGE_PIN B14 IOSTANDARD LVCMOS33} [get_ports {SPI_SCK}]
+# Chip selects (active low): CS0 on SPI-row pin 4 (JA2_N), CS1 on the I2C row,
+# pin 3 (JA4_P). CS2 and CS3 have no pins yet.
+set_property -dict {PACKAGE_PIN A14 IOSTANDARD LVCMOS33} [get_ports {SPI_CS_N[0]}]
+set_property -dict {PACKAGE_PIN C13 IOSTANDARD LVCMOS33} [get_ports {SPI_CS_N[1]}]
 
 # I2C on PMODA, the other row, opposite SPI pins 1 and 2 (schematic
 # sheet 5: JA3_P, JA3_N; sheet 11: E12, D12). The internal pull-ups are weak;
 # fit 4.7k pull-ups to 3.3 V when a real device is connected.
 set_property -dict {PACKAGE_PIN E12 IOSTANDARD LVCMOS33 PULLUP TRUE} [get_ports {I2C_SCL}]
 set_property -dict {PACKAGE_PIN D12 IOSTANDARD LVCMOS33 PULLUP TRUE} [get_ports {I2C_SDA}]
+
+# Stepper STEP/DIR on PMODB, the top half of connector J1 (schematic sheet 5:
+# JB1..JB4; sheet 11 for the FPGA pins). Axes 0-3 are X, Y, Z, E.
+#   PMODB pin 1/2: X STEP/DIR   pin 3/4: Y STEP/DIR   (row with JB1, JB2)
+#   PMODB pin 1/2: Z STEP/DIR   pin 3/4: E STEP/DIR   (other row, JB3, JB4)
+set_property -dict {PACKAGE_PIN B15 IOSTANDARD LVCMOS33} [get_ports {MOTION_STEP[0]}]
+set_property -dict {PACKAGE_PIN A15 IOSTANDARD LVCMOS33} [get_ports {MOTION_DIR[0]}]
+set_property -dict {PACKAGE_PIN B17 IOSTANDARD LVCMOS33} [get_ports {MOTION_STEP[1]}]
+set_property -dict {PACKAGE_PIN A17 IOSTANDARD LVCMOS33} [get_ports {MOTION_DIR[1]}]
+set_property -dict {PACKAGE_PIN B16 IOSTANDARD LVCMOS33} [get_ports {MOTION_STEP[2]}]
+set_property -dict {PACKAGE_PIN A16 IOSTANDARD LVCMOS33} [get_ports {MOTION_DIR[2]}]
+set_property -dict {PACKAGE_PIN C17 IOSTANDARD LVCMOS33} [get_ports {MOTION_STEP[3]}]
+set_property -dict {PACKAGE_PIN B18 IOSTANDARD LVCMOS33} [get_ports {MOTION_DIR[3]}]

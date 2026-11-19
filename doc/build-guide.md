@@ -181,7 +181,15 @@ loopback, I²C and XADC (35 °C, VCCINT 1.001 V, VCCAUX 1.793 V, VCCBRAM
 high during reset, the XADC latched that read and answered it late, and every
 later reading landed one register too far on. DEN is now a registered pulse,
 and the model flags any DEN during reset. Build: 6,759 LUTs, 32/75 BRAM,
-WNS 0.779 ns. See [testing.md](testing.md) for how to run each level.
+WNS 0.779 ns.
+
+**Status (13 Nov 2026):** the step/dir generator (`rtl/system/motion.sv`) is
+written and passes in simulation. It queues segments per axis in the style of
+Klipper's step compression: COUNT steps, a first INTERVAL, and an ADD applied
+to the interval after each step, so constant speed and linear acceleration
+are exact to the clock and the firmware only plans. Queues live in LUT RAM to
+keep the flip-flop count down. Endstops stop an axis in hardware. STEP/DIR for
+X, Y, Z and E are on PMODB; enables and endstops are not pinned yet. See [testing.md](testing.md) for how to run each level.
 
 | Order | Module | Drives | Difficulty |
 |---|---|---|---|

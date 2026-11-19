@@ -13,6 +13,7 @@
 // - SPI for driving LCD screen.
 // - I2C controller for sensors.
 // - XADC: die temperature and supply voltages.
+// - Step/direction motion generator for four stepper axes.
 module ibex_demo_system #(
   parameter int                 GpiWidth       = 8,
   parameter int                 GpoWidth       = 16,
@@ -38,11 +39,17 @@ module ibex_demo_system #(
   input  logic                spi_rx_i,
   output logic                spi_tx_o,
   output logic                spi_sck_o,
+  output logic [3:0]          spi_cs_no,
   // I2C, open drain: *_oe_o high pulls the line low.
   input  logic                i2c_scl_i,
   output logic                i2c_scl_oe_o,
   input  logic                i2c_sda_i,
   output logic                i2c_sda_oe_o,
+  // Stepper drivers, one bit per axis (X, Y, Z, E).
+  output logic [3:0]          motion_step_o,
+  output logic [3:0]          motion_dir_o,
+  output logic [3:0]          motion_en_o,
+  input  logic [3:0]          motion_endstop_i,
 
   input  logic        tck_i,    // JTAG test clock pad
   input  logic        tms_i,    // JTAG test mode select pad
@@ -64,6 +71,7 @@ module ibex_demo_system #(
   localparam logic [31:0] SPI_START      = soc_pkg::SPI_BASE;
   localparam logic [31:0] I2C_START      = soc_pkg::I2C_BASE;
   localparam logic [31:0] XADC_START     = soc_pkg::XADC_BASE;
+  localparam logic [31:0] MOTION_START   = soc_pkg::MOTION_BASE;
   localparam logic [31:0] SIM_CTRL_START = soc_pkg::SIM_CTRL_BASE;
 
   localparam logic [31:0] DEBUG_START    = soc_pkg::DEBUG_BASE;
@@ -90,11 +98,12 @@ module ibex_demo_system #(
     Spi,
     I2c,
     Xadc,
+    Motion,
     SimCtrl,
     DbgDev
   } bus_device_e;
 
-  localparam int NrDevices = DBG ? 10 : 9;
+  localparam int NrDevices = DBG ? 11 : 10;
   localparam int NrHosts   = DBG ? 2 : 1;
 
   // Interrupts.
@@ -168,6 +177,8 @@ module ibex_demo_system #(
   assign cfg_device_addr_mask[I2c]     = PERIPH_MASK;
   assign cfg_device_addr_base[Xadc]    = XADC_START;
   assign cfg_device_addr_mask[Xadc]    = PERIPH_MASK;
+  assign cfg_device_addr_base[Motion]  = MOTION_START;
+  assign cfg_device_addr_mask[Motion]  = PERIPH_MASK;
   assign cfg_device_addr_base[SimCtrl] = SIM_CTRL_START;
   assign cfg_device_addr_mask[SimCtrl] = PERIPH_MASK;
 
@@ -185,6 +196,7 @@ module ibex_demo_system #(
   assign device_err[Spi]     = 1'b0;
   assign device_err[I2c]     = 1'b0;
   assign device_err[Xadc]    = 1'b0;
+  assign device_err[Motion]  = 1'b0;
   assign device_err[SimCtrl] = 1'b0;
 
   bus #(
@@ -405,6 +417,7 @@ module ibex_demo_system #(
     .spi_rx_i(spi_rx_i), // Data received from SPI device.
     .spi_tx_o(spi_tx_o), // Data transmitted to SPI device.
     .sck_o   (spi_sck_o), // Serial clock pin.
+    .cs_no   (spi_cs_no), // Chip selects, set by software.
 
     .byte_data_o() // Unused.
   );
@@ -425,6 +438,24 @@ module ibex_demo_system #(
     .scl_oe_o(i2c_scl_oe_o),
     .sda_i   (i2c_sda_i),
     .sda_oe_o(i2c_sda_oe_o)
+  );
+
+  motion u_motion (
+    .clk_i (clk_sys_i),
+    .rst_ni(rst_sys_ni),
+
+    .device_req_i   (device_req[Motion]),
+    .device_addr_i  (device_addr[Motion]),
+    .device_we_i    (device_we[Motion]),
+    .device_be_i    (device_be[Motion]),
+    .device_wdata_i (device_wdata[Motion]),
+    .device_rvalid_o(device_rvalid[Motion]),
+    .device_rdata_o (device_rdata[Motion]),
+
+    .step_o   (motion_step_o),
+    .dir_o    (motion_dir_o),
+    .en_o     (motion_en_o),
+    .endstop_i(motion_endstop_i)
   );
 
   logic        xadc_den, xadc_drdy;

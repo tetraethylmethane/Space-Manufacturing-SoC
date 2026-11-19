@@ -3,8 +3,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 module spi_host #(
-  parameter int unsigned ClockFrequency = 50_000_000,
-  parameter int unsigned BaudRate       = 12_500_000,
   parameter bit CPOL                    = 0,
   parameter bit CPHA                    = 0
 )(
@@ -15,20 +13,17 @@ module spi_host #(
     output logic spi_tx_o,
     output logic sck_o,
 
+    // SCK half period in system clocks (1 or more); change only when idle.
+    input  logic [7:0] half_period_i,
+
     input  logic start_i,
     input  logic [7:0] byte_data_i,
     output logic [7:0] byte_data_o,
     output logic next_tx_byte_o
   );
 
-  // ClocksPerBaud: Clock cycles in between two SPI SCLK cycles (DEFAULT:4)
-  localparam int unsigned ClocksPerBaud = ClockFrequency / BaudRate;
-  // ToggleCount: The point which SCK would toggle (DEFAULT:2)
-  localparam int unsigned ToggleCount = ClocksPerBaud / 2;
-  // CountWidth: Width of the implemented counter for generating SCK (DEFAULT:1)
-  localparam int unsigned CountWidth = $clog2(ToggleCount);
-
-  logic [CountWidth-1:0] limit, count;
+  // The SCK rate comes from half_period_i (spi_top's DIV register).
+  logic [7:0] limit, count;
   logic sck, count_at_limit, sck_pos, sck_neg;
 
   typedef enum logic[1:0] {
@@ -43,7 +38,7 @@ module spi_host #(
   logic sck_en;
   assign sck_en = (state_q == SEND);
 
-  assign limit = CountWidth'(ToggleCount - 1);
+  assign limit = (half_period_i == '0) ? '0 : half_period_i - 8'd1;
   assign count_at_limit = (count >= limit);
 
   always_ff @(posedge clk_i or negedge rst_ni) begin

@@ -68,7 +68,7 @@ Every window is a power of two and aligned to its size. A device is selected by
 | `0x1000_3000` | 4 KiB | I²C master | Populated |
 | `0x1000_4000` | 4 KiB | SPI master | Populated |
 | `0x1000_5000` | 4 KiB | PWM (heaters) | Populated |
-| `0x1000_6000` | 4 KiB | Step/dir motion | Reserved |
+| `0x1000_6000` | 4 KiB | Step/dir motion | Populated |
 | `0x1000_7000` | 4 KiB | XADC interface | Populated |
 | `0x1000_8000` | 4 KiB | Camera capture control | Reserved |
 | `0x1000_9000` | 4 KiB | QSPI weight streamer | Reserved |
@@ -98,21 +98,42 @@ Notes:
   nothing.
 - **SPI registers:** TX at +0x0 (a write pushes one byte), status at +0x4
   (bit 0 TX full, bit 1 TX empty, bit 2 RX valid), RX at +0x8 (last byte
-  received; reading it clears RX valid). Mode 0, 12.5 MHz.
+  received; reading it clears RX valid), DIV at +0xC (SCK half period in
+  clocks; reset 2 = 12.5 MHz, 6 = 4.17 MHz for the MAX6675), CS at +0x10
+  (four chip-select pins, active low, reset all high). Mode 0.
 - **I²C registers:** prescale at +0x0 (system clocks per quarter SCL period;
   reset 125 = 100 kHz, 31 ≈ 400 kHz), command at +0x4, status at +0x8
-  (bit 0 busy, bit 1 NACK), RX at +0xC (last byte read). A command is
+  (bit 0 busy, bit 1 NACK, bit 2 timeout), RX at +0xC (last byte read),
+  TIMEOUT at +0x10 (clocks SCL may be held low; reset 25 ms; 0 = no limit;
+  on timeout the controller releases both lines and goes idle). A command is
   START, then WRITE (bits 7:0) or READ, then STOP, each one optional: bit 8
   START, bit 9 STOP, bit 10 WRITE, bit 11 READ, bit 12 NACK the byte read.
   Commands written while busy are dropped. Clock stretching is supported;
   multi-master arbitration is not.
+- **Motion registers:** four axes (X, Y, Z, E), axis *n* at +0x20·*n*:
+  INTERVAL +0x0, ADD +0x4 and PUSH +0x8 (bits 15:0 COUNT, bit 31 DIR) queue a
+  segment of COUNT steps, the first INTERVAL clocks after the segment starts
+  and the interval changing by the signed ADD after each step (COUNT = 0 is a
+  dwell). STATUS +0xC (bit 0 active, 1 full, 2 empty, 3 endstop stop, 4 push
+  while full; write 1 to clear 3 or 4; bits 12:8 queue level), POSITION +0x10,
+  CONFIG +0x14 (invert DIR, stop on endstop, endstop polarity, DIR towards the
+  endstop), ENDSTOP +0x18. Global: CTRL +0x100 (bit 0 RUN, write bit 1 to
+  abort), ACTIVE +0x104, ENABLE +0x108. Queues hold 16 segments; segments join
+  with no gap; axes queued with RUN clear start on the same clock. STEP is
+  high for 2.5 µs, steps are at least 5 µs apart, and DIR changes only while
+  STEP is low.
 - **XADC registers** (read-only): die temperature at +0x00, VCCINT +0x04,
   VCCAUX +0x08, VCCBRAM +0x0C, VP/VN +0x10, flags +0x14, and at +0x18 a count
-  of completed passes. Values are raw XADC words with the 12-bit code in
-  bits 15:4. The block polls the XADC continuously into shadow registers, so
+  of completed passes, and aux channel *n* at +0x40+4*n* for channels
+  enabled at build time (`AuxMask`; none yet, pending pins). Values are raw
+  XADC words with the 12-bit code in bits 15:4. VP/VN is the board's
+  potentiometer (0–1.0 V). The block polls the XADC continuously into shadow registers, so
   reads take one cycle like everything else.
-- **PWM registers:** channel *n* has its pulse width at +8*n* and its period
-  (counter maximum) at +8*n*+4, low 8 bits used. Write-only; reads return 0.
+- **PWM registers:** channel *n* has its pulse width at +8*n*, its period
+  (counter maximum) at +8*n*+4, low 8 bits used, and a 16-bit prescaler at
+  +0x400+4*n* (the counter advances every prescale+1 clocks; reset 0). PWM
+  frequency is clock / ((prescale+1)(max+1)), down to about 3 Hz for heaters
+  on relays. Write-only; reads return 0.
 - **The compliance build is the one exception.** The `sim_riscof` target moves
   RAM to `0x0040_0000` with 4 MiB, because some `riscv-arch-test` tests are
   larger than 128 KiB. That address is unmapped in the real map, so the two
@@ -125,5 +146,7 @@ Notes:
 | 30 Oct 2026 | Frozen. Moved from the upstream demo-system layout (RAM at `0x0010_0000`, peripherals at `0x8000_xxxx`) to this map. Frame buffer window widened from 64 KiB to 128 KiB. Simulation control moved to `0x1000_F000`; debug module kept at `0x1A11_0000`. | Month-2 gate. The 64 KiB window could not hold the 75 KiB frame buffer. The old simulation-control address would have landed inside the data RAM. |
 | 30 Oct 2026 | Data RAM to be populated with 64 KiB, not 128 KiB. Addresses unchanged. | Block RAM holds 300 KB of data, not 337 KB (the larger figure counts parity bits). 128 + 128 + 75 KB did not fit. |
 | 31 Oct 2026 | SPI gains an RX register at +0x8 and an RX-valid status bit. Addresses unchanged. | Firmware could only send; the loopback test needs to read back. |
+| 20 Nov 2026 | SPI gains DIV (+0xC) and CS (+0x10); PWM gains prescalers at +0x400; I²C gains TIMEOUT (+0x10) and a timeout status bit; XADC gains optional aux channels at +0x40. Addresses unchanged. | Mismatches found while drafting the chip-to-printer spec: the thermocouples need a slower SPI and chip selects, heaters on relays need slow PWM, and a stuck I²C bus hung the controller. |
+| 13 Nov 2026 | Step/dir motion populated at its reserved address. | The printer's four axes. |
 | 1 Nov 2026 | XADC interface populated at its reserved address. | On-chip temperature and supply readings, needed for the power and thermal measurements. |
 | 1 Nov 2026 | I²C master populated at its reserved address. SPI instance set to mode 0 (it was built as mode 1). | First sensor bus. The SPI block test and its timing fix cover mode 0, but the system used mode 1. |

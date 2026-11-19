@@ -27,7 +27,8 @@ module tb_i2c;
 
   // Open-drain bus: a line is low if anyone pulls it low.
   logic m_scl_oe, m_sda_oe, t0_scl, t0_sda, t1_scl, t1_sda;
-  wire  scl = ~(m_scl_oe | t0_scl | t1_scl);
+  logic jam = 1'b0;  // a dead device holding SCL low
+  wire  scl = ~(m_scl_oe | t0_scl | t1_scl | jam);
   wire  sda = ~(m_sda_oe | t0_sda | t1_sda);
 
   i2c_host dut (
@@ -243,11 +244,52 @@ module tb_i2c;
     check(eeprom.bytes_rx - s0 == 2, $sformatf("target got %0d bytes, want 2", eeprom.bytes_rx - s0));
 
     // Unused offsets read 0; byte-wide writes to CMD are ignored.
-    bus_read(soc_pkg::I2C_BASE + 32'h10, r);
+    bus_read(soc_pkg::I2C_BASE + 32'h14, r);
     check(r == 0, "unused offset reads non-zero");
     bus_write(CMD, START | WR | 32'hA0, 4'b0001);
     bus_read(STATUS, r);
     check(!r[0], "byte-wide CMD write started a transfer");
+
+    // Timeout: reset value 25 ms, then a short limit for the test. A device
+    // holding SCL low makes the controller give up after TIMEOUT clocks,
+    // release both lines and flag it; the next command clears the flag.
+    bus_read(soc_pkg::I2C_BASE + 32'h10, r);
+    check(r == 1_250_000, $sformatf("TIMEOUT reset %0d, want 1250000", r));
+    bus_write(soc_pkg::I2C_BASE + 32'h10, 2000);
+    jam = 1'b1;
+    t0 = cyc;
+    bus_write(CMD, START | WR | 32'hA0);
+    wait_idle();
+    bus_read(STATUS, r);
+    check(r[2], $sformatf("TIMEOUT not flagged, STATUS %h", r));
+    check(cyc - t0 >= 2000 && cyc - t0 <= 2000 + 4 * Div + 100,
+          $sformatf("gave up after %0d clocks, want about 2000", cyc - t0));
+    check(!m_scl_oe && !m_sda_oe, "controller still driving a line after timeout");
+    jam = 1'b0;
+    repeat (20) @(negedge clk);
+    cmd(STOP);
+    bus_read(STATUS, r);
+    check(!r[2], "TIMEOUT not cleared by the next command");
+    cmd(START | WR | 32'hA0);
+    expect_ack("address 0x50 after a timeout");
+    cmd(STOP);
+    // TIMEOUT 0 means no limit: a 5,000-clock stretch is waited out.
+    bus_write(soc_pkg::I2C_BASE + 32'h10, 0);
+    fork
+      cmd(START | WR | 32'hA0);
+      begin repeat (10) @(negedge clk); jam = 1'b1; repeat (5000) @(negedge clk); jam = 1'b0; end
+    join
+    bus_read(STATUS, r);
+    check(!r[2] && !r[1], $sformatf("TIMEOUT 0 still timed out, STATUS %h", r));
+    cmd(STOP);
+
+    // PRESCALE 1 (the fastest) must still wait for a stretching target.
+    bus_write(PRESCALE, 1);
+    s0 = slow.bytes_rx;
+    cmd(START | WR | 32'hA2);  expect_ack("address 0x51 at PRESCALE 1");
+    cmd(WR | 32'h90);          expect_ack("pointer at PRESCALE 1");
+    cmd(WR | 32'h5A | STOP);   expect_ack("data at PRESCALE 1");
+    check(slow.mem[8'h90] == 8'h5A, "stretching target lost data at PRESCALE 1");
 
     finish("tb_i2c");
   end

@@ -1,6 +1,7 @@
 // Block test for the PWM wrapper (12 channels at PWM_BASE).
-// Channel i: pulse width at +8i, counter maximum at +8i+4. The period is
-// max+1 cycles and the output is high for min(width, max+1) of them.
+// Channel i: pulse width at +8i, counter maximum at +8i+4, prescaler at
+// +0x400+4i. The period is (prescale+1)*(max+1) cycles and the output is high
+// for (prescale+1)*min(width, max+1) of them.
 module tb_pwm;
   localparam int N = 12;
 
@@ -102,6 +103,48 @@ module tb_pwm;
     max_of[1] = 0;
     bus_write(BASE + 8 + 4, 0);
     check_all("ch1 off");
+
+    // Prescaler: ch2 with max 9, width 5, prescale 3 runs a 40-clock period,
+    // high for 20. Writing the prescaler must not touch ch0 (no aliasing).
+    max_of[2] = 9; width_of[2] = 5;
+    set_pwm(2, 9, 5);
+    bus_write(BASE + 32'h400 + 4 * 2, 3);
+    bus_write(BASE + 32'h400, 0);  // ch0 prescale 0: ch0 must keep 99/25
+    repeat (600) @(negedge clk);
+    measure(25600, high);
+    check(high[2] == 25600 / 40 * 20, $sformatf("prescaled ch2 high %0d of 25600, want %0d", high[2], 25600 / 40 * 20));
+    check(high[0] == expect_high(99, 25, 256), $sformatf("ch0 changed by a prescaler write: high %0d", high[0]));
+    // Period of the prescaled channel, from its rising edges.
+    begin
+      int t = 0, rises = 0, first = -1, last = -1;
+      logic q = pwm[2];
+      repeat (4000) begin
+        @(posedge clk); t++;
+        if (pwm[2] && !q) begin if (first < 0) first = t; last = t; rises++; end
+        q = pwm[2];
+      end
+      check(rises > 1 && (last - first) == 40 * (rises - 1),
+            $sformatf("prescaled ch2: %0d rises, %0d clocks apart in total", rises, last - first));
+    end
+    // Large prescale for a relay: 19,531 clocks per tick, max 1, width 1, so
+    // the output is high for exactly one tick and low for the next. The time
+    // between rising edges must be 2 * 19,531 clocks.
+    set_pwm(3, 1, 1);
+    bus_write(BASE + 32'h400 + 4 * 3, 19530);
+    begin
+      int t = 0, r1 = -1, r2 = -1, hi = 0;
+      logic q = pwm[3];
+      while (r2 < 0 && t < 200000) begin
+        @(posedge clk); t++;
+        if (pwm[3] && !q) begin if (r1 < 0) r1 = t; else r2 = t; end
+        if (r1 >= 0 && r2 < 0) hi += pwm[3];
+        q = pwm[3];
+      end
+      check(r2 - r1 == 2 * 19531, $sformatf("ch3 period %0d clocks, want %0d", r2 - r1, 2 * 19531));
+      check(hi == 19531, $sformatf("ch3 high %0d clocks per period, want 19531", hi));
+    end
+    bus_write(BASE + 32'h400 + 4 * 2, 0);
+    bus_write(BASE + 32'h400 + 4 * 3, 0);
 
     // Reads answer on time and return 0 (the block is write-only).
     bus_read(BASE, r);

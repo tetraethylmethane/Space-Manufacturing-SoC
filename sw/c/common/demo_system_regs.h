@@ -19,6 +19,8 @@
 
 #define PWM_BASE 0x10005000
 
+#define MOTION_BASE 0x10006000
+
 #define XADC_BASE 0x10007000
 
 // Verilator only: character output and $finish.
