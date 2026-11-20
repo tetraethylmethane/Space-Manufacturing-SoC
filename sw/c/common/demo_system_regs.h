@@ -22,6 +22,7 @@
 #define MOTION_BASE 0x10006000
 
 #define XADC_BASE 0x10007000
+#define WDOG_BASE 0x10011000
 
 // Verilator only: character output and $finish.
 #define SIM_CTRL_BASE 0x1000F000

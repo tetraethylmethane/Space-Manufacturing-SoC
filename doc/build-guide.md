@@ -200,6 +200,12 @@ heaters and LED ring to the servo headers on PWM channels 12–15, out of reach
 of the demo programs. Endstops and the HX711 are pinned too; the camera's
 pins are reserved. The SPI loopback jumper is now J1 header pins 8 and 9.
 
+The heater watchdog (`rtl/system/watchdog.sv`, `0x1001_1000`) is the first WP2
+block. Heater PWM channels are held off unless it is enabled and kicked; once
+enabled it cannot be disabled, and a kick with the wrong key trips it. It
+passes its block test (checked against four deliberately broken versions) and
+the system test, where a heater channel is looped back to a GPIO input.
+
 | Order | Module | Drives | Difficulty |
 |---|---|---|---|
 | 1 | GPIO | LEDs, switches | Trivial — proves the bus |

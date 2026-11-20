@@ -52,6 +52,7 @@ module top_boolean (
     .GpoWidth(17),
     .PwmWidth(16),
     .XadcAuxMask(AuxMask),
+    .HeaterMask(16'hF000),          // channels 12-15, gated by the watchdog
     .SRAMInitFile(SRAMInitFile)
   ) u_ibex_demo_system (
     //input

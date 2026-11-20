@@ -2,8 +2,10 @@
 
 **Status:** draft for the month-2 gate (30 Nov 2026). Owner: Lead and
 integration. Reviewers: Chip, Firmware, Printer.
-**Fills in:** values marked **TBD (Printer)** or **TBD (Firmware)** are for
-that team to supply; everything else is what the chip already does.
+**Values:** the printer has not been built yet, so the mechanical and thermal
+values below were chosen on 20 Nov as design targets. Each is marked
+*(target)* and is to be confirmed or calibrated on the machine. Everything
+else is what the chip already does.
 
 This document is the contract between the SoC on the Boolean Board and the
 printer: what the chip commands, what it reads back, and which limits are
@@ -55,17 +57,21 @@ What the hardware guarantees:
 - An endstop stops its channel in hardware and empties its queue, without
   firmware. Moving away from a triggered endstop is allowed.
 
-To be supplied:
+Mechanics (target):
 
 | Item | Value |
 |---|---|
-| Steps per mm, A/B and Z | TBD (Printer) |
-| Steps per mm of filament, E | TBD (Printer) |
-| Microstepping and how it is set (MS pins or TMC2209 UART) | TBD (Printer) |
-| Maximum speed and acceleration, XY / Z / E | TBD (Printer) |
-| Build volume and soft limits | TBD (Printer) |
-| Endstops: which axes, switch type, polarity | TBD (Printer); X and Y min proposed |
-| Driver enable: one shared pin or one per channel; TMC2209 EN is active low | TBD (Printer) |
+| Steps per mm, A/B | 80 (GT2 belt, 20-tooth pulley, 1.8° motor, 16 microsteps) |
+| Steps per mm, Z | 400 (T8 lead screw, 8 mm lead, 16 microsteps) |
+| Steps per mm of filament, E | 93 (direct gear, 16 microsteps); calibrate |
+| Microstepping | 16, set by the TMC2209 MS1/MS2 pins (both high); no driver UART, which saves pins |
+| Maximum speed / acceleration | XY 100 mm/s, 1,000 mm/s²; Z 5 mm/s, 100 mm/s²; E 25 mm/s |
+| Build volume and soft limits | 120 × 120 × 100 mm; confirm against the chamber |
+| Endstops | X, Y and Z minimum; mechanical switches, normally closed to ground, so a broken wire reads as triggered (`CONFIG` active high) |
+| Driver enable | One shared pin, active low (`ENABLE` bit 0) |
+
+At 100 mm/s a CoreXY motor steps at most 16 k steps/s, well inside the
+200 k steps/s the block allows.
 
 ### 2.2 Heaters
 
@@ -77,12 +83,15 @@ thermal cutout and emergency stop (section 5).
 |---|---|---|---|---|
 | Hot end | 40 W | MOSFET | 12 | J4 (M14) |
 | Bed | 40 W hold in vacuum (100 W in air), ~360 W warm-up | SSR | 13 | J5 (M16) |
-| Chamber walls | 25–80 W | TBD | 14 | J6 (L15) |
+| Chamber walls | 25–80 W | SSR | 14 | J6 (L15) |
 
-| Item | Value |
+Heater channels are held off in hardware unless the heater watchdog is armed
+(section 5).
+
+| Item | Value (target) |
 |---|---|
-| Maximum temperature, hot end / bed / chamber | TBD (Printer); hot end rated 300 °C |
-| Control period and method (PID, bang-bang) | TBD (Firmware) |
+| Maximum temperature, hot end / bed / chamber | 260 / 100 / 70 °C; hot end rated 300 °C. Working points 240 / 60 / 60 °C |
+| Control | PID, at 4 Hz for the hot end (the thermocouple rate) and 1 Hz for bed and chamber; PWM at 10 Hz |
 
 ### 2.3 Other outputs
 
@@ -97,23 +106,23 @@ There are no fans: the chamber runs at 1 mbar.
 
 | Quantity | Part | Interface | Address / select | Rate | Valid range | Fault if |
 |---|---|---|---|---|---|---|
-| Nozzle temperature | 2 × MAX6675 thermocouple | SPI, read-only | CS0, CS1 | 4 Hz (conversion ~0.2 s) | 0–1023 °C | open thermocouple bit set; the two disagree by > TBD °C |
-| Bed and chamber temperature | NTC thermistors | XADC aux inputs | VAUX0 bed, VAUX8 chamber | 10 Hz | TBD | open or short circuit |
+| Nozzle temperature | 2 × MAX6675 thermocouple | SPI, read-only | CS0, CS1 | 4 Hz (conversion ~0.2 s) | 0–1023 °C | open thermocouple bit set; the two disagree by > 10 °C |
+| Bed and chamber temperature | NTC thermistors | XADC aux inputs | VAUX0 bed, VAUX8 chamber | 10 Hz | 0–150 °C | open or short circuit |
 | Layer thermal image | MLX90640, 32 × 24 | I²C | 0x33 | once per layer | −40–300 °C | no ACK; frame CRC/status bad |
 | Layer image | OV7670, 320 × 240 grey | parallel (PMODC) + SCCB on I²C | 0x21 | once per layer | — | frame timeout |
-| Filament feed | AS5600 magnetic encoder | I²C | 0x36 | 100 Hz | 12-bit angle | feed differs from commanded E by > TBD % |
-| Extrusion force | 1 kg load cell + HX711 | 2-wire (clock, data), GPIO | B16, A16 | 10 or 80 Hz | TBD | force > TBD (clog) |
-| Vibration | ADXL345 | I²C (see 7.2) | 0x53 | TBD | ±16 g | — |
-| Acoustic | piezo contact disc | XADC aux input | VAUX1 | TBD | — | — |
+| Filament feed | AS5600 magnetic encoder | I²C | 0x36 | 100 Hz | 12-bit angle | feed differs from commanded E by > 15 % over 5 mm |
+| Extrusion force | 1 kg load cell + HX711 | 2-wire (clock, data), GPIO | B16, A16 | 80 Hz | 0–1 kg | force > 3 × its running median (clog) |
+| Vibration | ADXL345 | I²C | 0x53 | 400 Hz in bursts during a layer | ±16 g | — |
+| Acoustic | piezo contact disc | XADC aux input | VAUX1 | 10 kHz in bursts | 0–1 V, biased 0.5 V | — |
 | Chamber humidity, gas temperature | BME280 | I²C | 0x76 | 1 Hz | — | — |
-| Off-gassing | MQ-135 | XADC aux input | VAUX9 | 1 Hz | — | above TBD |
-| Chamber pressure | analogue gauge | read by hand for now | — | — | — | — |
+| Off-gassing | MQ-135 | XADC aux input | VAUX9 | 1 Hz | 0–1 V after a 5:1 divider | 2 × the reading at print start |
+| Chamber pressure | dial gauge | read by hand at the start and end of each print | VAUX2 kept for a gauge with an electrical output | — | — | — |
 | Controller power | INA226 | I²C | 0x40 | 10 Hz | — | — |
 | Die temperature, FPGA supplies | XADC internal | — | — | continuous | 1.0 V / 1.8 V ± 5 % | out of range |
 
 I²C runs at 400 kHz on one bus (section 8), shared with the camera's SCCB. The addresses above do not
 clash. The BME280 cannot read 1 mbar (its range starts at 300 hPa), so chamber
-pressure needs its own gauge reading; see 7.5.
+pressure needs its own gauge reading; see 7.7.
 
 ## 4. Commands from the host
 
@@ -146,10 +155,10 @@ software fault cannot remove it.
 | Hazard | Hardware (no software involved) | Firmware |
 |---|---|---|
 | Heater over-temperature | Bimetallic cutout in series with the heater supply; emergency stop | Cut the heater above the maximum temperature (2.2); thermal-runaway check: temperature not rising while heating, or falling while holding |
-| Heater stuck on after a crash | Watchdog (WP2) drops all heater outputs | — |
+| Heater stuck on after a crash | Heater watchdog (`0x1001_1000`): heater channels are on only while it is armed and kicked; it cannot be disabled once enabled, and a wrong kick value trips it | Kick from the control loop, not from an interrupt, so a stuck loop stops the kicks; timeout 1 s |
 | Axis driven into its end | Endstop stops the channel and empties its queue | Soft limits from the build volume |
 | Motion while unsafe | `CTRL.ABORT` stops every channel at once | `M112`, and any heater fault, abort motion |
-| Repeated failed recovery | — | Bounded retries per layer, then pause the print (TBD (Firmware): count) |
+| Repeated failed recovery | — | Bounded retries per layer, then pause the print (3 retries) |
 | Wrong correction from the AI | — | Act only when the classifier and the classical image check agree; otherwise pause |
 
 ## 6. Telemetry to the host
@@ -163,19 +172,19 @@ time in milliseconds since reset, so logs from different runs line up.
 | `P` | A, B, Z, E positions in steps | on each move end |
 | `L` | layer number, classifier class, confidence, classical-check verdict, action | once per layer |
 | `F` | fault code, detail | when it happens |
-| `E` | error-counter values (WP2) | 1 Hz |
+| `E` | error-counter values (WP2), watchdog expiries | 1 Hz |
 
 Example: `T,123450,215.5,90.0,60.2,41`
 
 ## 7. Open items found while drafting
 
-These are real mismatches between the parts list and the chip today. Each needs
-an owner and a decision before the printer is wired.
+These were real mismatches between the parts list and the chip. All are now
+fixed in the chip or decided.
 
 1. **SPI is too fast for the thermocouples.** Fixed 20 Nov: SPI DIV register;
    DIV 6 gives 4.17 MHz, within the MAX6675's 4.3 MHz.
-2. **ADXL345 on SPI needs mode 3 and at most 5 MHz.** Proposed: run it on I²C
-   instead (it supports both), at address 0x53. Owner: Printer, Chip.
+2. **ADXL345 on SPI needs mode 3 and at most 5 MHz.** Decided 20 Nov: it
+   runs on I²C (it supports both), at address 0x53.
 3. **Heater PWM is far too fast.** Fixed 20 Nov: a 16-bit prescaler per PWM
    channel, down to about 3 Hz (10 Hz with prescale 19530 and max 255).
 4. **No chip selects.** Fixed 20 Nov: four CS outputs in the SPI block (CS
@@ -188,8 +197,10 @@ an owner and a decision before the printer is wired.
    spare. This moves SPI, I²C and motion off the pins tested so far, because
    only those pins can take analogue inputs. Owner: Lead, with Printer and
    Chip.
-7. **Chamber pressure** is not read by the chip. Decide whether the gauge
-   stays manual or gets an analogue output on an XADC input. Owner: Printer.
+7. **Chamber pressure.** Decided 20 Nov: the dial gauge in the parts list
+   stays, read by hand at the start and end of each print, since the pump is
+   off while printing and the pressure changes slowly. AIN2 (VAUX2) is kept
+   free for a gauge with an electrical output if one is added.
 8. **I²C hang on a stuck bus.** Fixed 20 Nov: hardware TIMEOUT (25 ms by
    default); the controller releases the bus and reports it.
 
@@ -278,3 +289,4 @@ aborts; the hardware stop applies as is to Z.
 | 20 Nov 2026 | First draft from the chip as built and the proposal's parts list. |
 | 20 Nov 2026 | Items 1, 3, 4 and 8 fixed in the chip; item 5 partly. |
 | 20 Nov 2026 | Pin plan (section 8) applied to the board pin file; items 5 and 6 closed. |
+| 20 Nov 2026 | Target values chosen for mechanics, heaters and sensor limits; items 2 and 7 decided; heater watchdog added. |

@@ -14,6 +14,7 @@
 // - I2C controller for sensors.
 // - XADC: die temperature, supply voltages and auxiliary analogue inputs.
 // - Step/direction motion generator for four stepper axes.
+// - Heater watchdog: heater PWM channels are on only while firmware kicks it.
 module ibex_demo_system #(
   parameter int                 GpiWidth       = 8,
   parameter int                 GpoWidth       = 16,
@@ -25,6 +26,9 @@ module ibex_demo_system #(
   // XADC auxiliary channels to sample (bit n = VAUXn); the board top level
   // wires the matching analogue pins to xadc_vaux*_i.
   parameter logic [15:0]        XadcAuxMask    = 16'h0000,
+  // PWM channels that drive heaters. They are held low unless the watchdog
+  // is enabled and has not expired.
+  parameter logic [PwmWidth-1:0] HeaterMask    = '0,
   // RAM size and base. The FPGA builds keep the defaults (code and data share
   // the IRAM window for now); the compliance simulation (sim_riscof) uses a
   // larger RAM elsewhere because some tests exceed 128 KiB.
@@ -78,6 +82,7 @@ module ibex_demo_system #(
   localparam logic [31:0] I2C_START      = soc_pkg::I2C_BASE;
   localparam logic [31:0] XADC_START     = soc_pkg::XADC_BASE;
   localparam logic [31:0] MOTION_START   = soc_pkg::MOTION_BASE;
+  localparam logic [31:0] WDOG_START     = soc_pkg::WDOG_BASE;
   localparam logic [31:0] SIM_CTRL_START = soc_pkg::SIM_CTRL_BASE;
 
   localparam logic [31:0] DEBUG_START    = soc_pkg::DEBUG_BASE;
@@ -105,11 +110,12 @@ module ibex_demo_system #(
     I2c,
     Xadc,
     Motion,
+    Wdog,
     SimCtrl,
     DbgDev
   } bus_device_e;
 
-  localparam int NrDevices = DBG ? 11 : 10;
+  localparam int NrDevices = DBG ? 12 : 11;
   localparam int NrHosts   = DBG ? 2 : 1;
 
   // Interrupts.
@@ -185,6 +191,8 @@ module ibex_demo_system #(
   assign cfg_device_addr_mask[Xadc]    = PERIPH_MASK;
   assign cfg_device_addr_base[Motion]  = MOTION_START;
   assign cfg_device_addr_mask[Motion]  = PERIPH_MASK;
+  assign cfg_device_addr_base[Wdog]    = WDOG_START;
+  assign cfg_device_addr_mask[Wdog]    = PERIPH_MASK;
   assign cfg_device_addr_base[SimCtrl] = SIM_CTRL_START;
   assign cfg_device_addr_mask[SimCtrl] = PERIPH_MASK;
 
@@ -203,6 +211,7 @@ module ibex_demo_system #(
   assign device_err[I2c]     = 1'b0;
   assign device_err[Xadc]    = 1'b0;
   assign device_err[Motion]  = 1'b0;
+  assign device_err[Wdog]    = 1'b0;
   assign device_err[SimCtrl] = 1'b0;
 
   bus #(
@@ -365,6 +374,9 @@ module ibex_demo_system #(
     .gp_o
   );
 
+  logic                heater_en;
+  logic [PwmWidth-1:0] pwm_raw;
+
   pwm_wrapper #(
     .PwmWidth     ( PwmWidth   ),
     .PwmCtrSize   ( PwmCtrSize ),
@@ -381,7 +393,26 @@ module ibex_demo_system #(
     .device_rvalid_o(device_rvalid[Pwm]),
     .device_rdata_o (device_rdata[Pwm]),
 
-    .pwm_o
+    .pwm_o          (pwm_raw)
+  );
+
+  // Heater channels pass only while the watchdog allows it.
+  assign pwm_o = pwm_raw & ~(HeaterMask & {PwmWidth{~heater_en}});
+
+  watchdog u_wdog (
+    .clk_i (clk_sys_i),
+    .rst_ni(rst_sys_ni),
+
+    .device_req_i   (device_req[Wdog]),
+    .device_addr_i  (device_addr[Wdog]),
+    .device_we_i    (device_we[Wdog]),
+    .device_be_i    (device_be[Wdog]),
+    .device_wdata_i (device_wdata[Wdog]),
+    .device_rvalid_o(device_rvalid[Wdog]),
+    .device_rdata_o (device_rdata[Wdog]),
+
+    .heater_en_o(heater_en),
+    .expired_o  ()
   );
 
   uart #(

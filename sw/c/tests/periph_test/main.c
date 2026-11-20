@@ -27,6 +27,7 @@
 #include "pwm.h"
 #include "spi.h"
 #include "timer.h"
+#include "watchdog.h"
 #include "xadc.h"
 
 static int failures;
@@ -400,6 +401,78 @@ static void test_motion(void) {
   if (failures == before) pass("motion");
 }
 
+// ------------------------------------------------------------- watchdog ---
+
+// In simulation PWM channel 11 is a heater channel and drives GPIO input 8, so
+// the test also sees the gate itself. On the board only the registers are
+// checked, and no heater channel is driven.
+#define WDOG_TEST_TIMEOUT 20000
+
+static void check_heater(const char *why, uint32_t expected) {
+#ifdef PERIPH_TEST_SIM
+  uint32_t got = (read_gpio(GPIO_IN) >> 8) & 1;
+  if (got != expected) fail("watchdog", why, got, expected);
+#else
+  (void)why;
+  (void)expected;
+#endif
+}
+
+static void expect_wdog(const char *why, uint32_t expected) {
+  uint32_t st = wdog_status(WDOG_BASE);
+  if (st != expected) fail("watchdog", why, st, expected);
+}
+
+static void test_watchdog(void) {
+  int before = failures;
+#ifdef PERIPH_TEST_SIM
+  set_pwm(PWM_FROM_ADDR_AND_INDEX(PWM_BASE, 11), 100, 200);  // always on
+  wait_cycles(500);
+#endif
+  expect_wdog("status before enable", 0);
+  check_heater("heater on before the watchdog is enabled", 0);
+
+  wdog_start(WDOG_BASE, WDOG_TEST_TIMEOUT);
+  wait_cycles(500);
+  expect_wdog("status after enable", WDOG_STATUS_ARMED);
+  check_heater("heater off while armed", 1);
+
+  DEV_WRITE(WDOG_BASE + WDOG_CTRL, 0);
+  DEV_WRITE(WDOG_BASE + WDOG_TIMEOUT, 5);
+  if (DEV_READ(WDOG_BASE + WDOG_CTRL) != 1) fail("watchdog", "disabled by a write", 0, 1);
+  if (DEV_READ(WDOG_BASE + WDOG_TIMEOUT) != WDOG_TEST_TIMEOUT) {
+    fail("watchdog", "timeout changed while enabled", DEV_READ(WDOG_BASE + WDOG_TIMEOUT), WDOG_TEST_TIMEOUT);
+  }
+
+  for (int i = 0; i < 10; i++) {
+    wdog_kick(WDOG_BASE);
+    wait_cycles(WDOG_TEST_TIMEOUT / 4);
+  }
+  expect_wdog("status while kicked", WDOG_STATUS_ARMED);
+
+  wait_cycles(WDOG_TEST_TIMEOUT * 2);
+  expect_wdog("status after kicks stop", WDOG_STATUS_EXPIRED);
+  check_heater("heater on after expiry", 0);
+  if (wdog_expiries(WDOG_BASE) != 1) fail("watchdog", "expiry count", wdog_expiries(WDOG_BASE), 1);
+
+  wdog_kick(WDOG_BASE);
+  expect_wdog("a kick re-armed an expired watchdog", WDOG_STATUS_EXPIRED);
+  wdog_clear(WDOG_BASE);
+  expect_wdog("status after clear", WDOG_STATUS_ARMED);
+  check_heater("heater off after clear", 1);
+
+  DEV_WRITE(WDOG_BASE + WDOG_KICK, 0x12345678);  // a runaway write
+  expect_wdog("status after a bad kick", WDOG_STATUS_EXPIRED | WDOG_STATUS_BAD_KICK);
+  check_heater("heater on after a bad kick", 0);
+  if (wdog_expiries(WDOG_BASE) != 2) fail("watchdog", "expiry count", wdog_expiries(WDOG_BASE), 2);
+
+  // Left expired: heaters stay off from here on.
+#ifdef PERIPH_TEST_SIM
+  set_pwm(PWM_FROM_ADDR_AND_INDEX(PWM_BASE, 11), 0, 0);
+#endif
+  if (failures == before) pass("watchdog");
+}
+
 // ----------------------------------------------------------------- main ---
 
 int main(void) {
@@ -412,6 +485,7 @@ int main(void) {
   test_i2c();
   test_xadc();
   test_motion();
+  test_watchdog();
   puts(failures ? "periph_test: FAILED\n" : "periph_test: ALL PASS\n");
 
 #ifdef PERIPH_TEST_SIM

@@ -24,6 +24,7 @@ filesets:
       - rtl/system/i2c_host.sv
       - rtl/system/xadc_host.sv
       - rtl/system/motion.sv
+      - rtl/system/watchdog.sv
     file_type: systemVerilogSource
 
 targets:

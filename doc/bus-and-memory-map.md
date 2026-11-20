@@ -74,7 +74,7 @@ Every window is a power of two and aligned to its size. A device is selected by
 | `0x1000_9000` | 4 KiB | QSPI weight streamer | Reserved |
 | `0x1000_F000` | 4 KiB | Simulation control (Verilator only) | Populated |
 | `0x1001_0000` | 4 KiB | Error counters / FDIR (WP2) | Reserved |
-| `0x1001_1000` | 4 KiB | Watchdog (WP2) | Reserved |
+| `0x1001_1000` | 4 KiB | Heater watchdog (WP2) | Populated |
 | `0x1001_2000` | 4 KiB | Scrubber control (WP2) | Reserved |
 | `0x1001_3000` | 4 KiB | SEM IP interface (WP2) | Reserved |
 | `0x1A11_0000` | 64 KiB | Debug module (JTAG) | Populated |
@@ -125,10 +125,18 @@ Notes:
 - **XADC registers** (read-only): die temperature at +0x00, VCCINT +0x04,
   VCCAUX +0x08, VCCBRAM +0x0C, VP/VN +0x10, flags +0x14, and at +0x18 a count
   of completed passes, and aux channel *n* at +0x40+4*n* for channels
-  enabled at build time (`AuxMask`; none yet, pending pins). Values are raw
+  enabled at build time (`AuxMask`; 0, 1, 2, 8 and 9 on the Boolean Board). Values are raw
   XADC words with the 12-bit code in bits 15:4. VP/VN is the board's
   potentiometer (0–1.0 V). The block polls the XADC continuously into shadow registers, so
   reads take one cycle like everything else.
+- **Heater watchdog registers:** CTRL +0x00 (bit 0 ENABLE; cannot be cleared
+  until reset), TIMEOUT +0x04 (clocks; reset 50,000,000 = 1 s; locked once
+  enabled), KICK +0x08 (write the key `0x5AFE_C0DE` to restart the count; any
+  other value expires it at once), STATUS +0x0C (bit 0 expired, bit 1 armed,
+  bit 2 bad kick; write the key to clear and re-arm), COUNT +0x10, EXPIRIES
+  +0x14 (saturating 16-bit). The PWM channels marked in `HeaterMask` (12–15 on
+  the Boolean Board) are held low unless the watchdog is armed, so a program
+  that never enables it cannot switch a heater on.
 - **PWM registers:** channel *n* has its pulse width at +8*n*, its period
   (counter maximum) at +8*n*+4, low 8 bits used, and a 16-bit prescaler at
   +0x400+4*n* (the counter advances every prescale+1 clocks; reset 0). PWM
@@ -148,5 +156,6 @@ Notes:
 | 31 Oct 2026 | SPI gains an RX register at +0x8 and an RX-valid status bit. Addresses unchanged. | Firmware could only send; the loopback test needs to read back. |
 | 20 Nov 2026 | SPI gains DIV (+0xC) and CS (+0x10); PWM gains prescalers at +0x400; I²C gains TIMEOUT (+0x10) and a timeout status bit; XADC gains optional aux channels at +0x40. Addresses unchanged. | Mismatches found while drafting the chip-to-printer spec: the thermocouples need a slower SPI and chip selects, heaters on relays need slow PWM, and a stuck I²C bus hung the controller. |
 | 13 Nov 2026 | Step/dir motion populated at its reserved address. | The printer's four axes. |
+| 20 Nov 2026 | Heater watchdog populated at its reserved address. | A crash or a hang must not leave a heater on. |
 | 1 Nov 2026 | XADC interface populated at its reserved address. | On-chip temperature and supply readings, needed for the power and thermal measurements. |
 | 1 Nov 2026 | I²C master populated at its reserved address. SPI instance set to mode 0 (it was built as mode 1). | First sensor bus. The SPI block test and its timing fix cover mode 0, but the system used mode 1. |

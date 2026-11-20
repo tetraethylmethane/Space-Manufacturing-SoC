@@ -14,12 +14,13 @@ module top_verilator #(
   logic uart_sys_rx, uart_sys_tx;
 
   // Test loopbacks: SPI MOSI drives MISO, and PWM channels 0-7 drive the GPIO
-  // inputs so firmware can measure duty cycle (sw/c/tests/periph_test). An
-  // EEPROM-like I2C target answers at 0x50 on an open-drain bus.
+  // inputs so firmware can measure duty cycle (sw/c/tests/periph_test).
+  // Channel 11 is a heater channel, gated by the watchdog, and drives GPIO
+  // input 8. An EEPROM-like I2C target answers at 0x50 on an open-drain bus.
   logic        spi_loop;
   logic [11:0] pwm;
   logic        unused_pwm;
-  assign unused_pwm = ^pwm[11:8];
+  assign unused_pwm = ^pwm[10:8];
 
   logic i2c_scl_oe, i2c_sda_oe, tgt_scl_low, tgt_sda_low, i2c_scl, i2c_sda;
   assign i2c_scl = ~(i2c_scl_oe | tgt_scl_low);
@@ -44,7 +45,8 @@ module top_verilator #(
 
   // Instantiating the Ibex Demo System.
   ibex_demo_system #(
-    .GpiWidth       ( 8                   ),
+    .GpiWidth       ( 9                   ),
+    .HeaterMask     ( 12'h800             ),
     .GpoWidth       ( 16                  ),
     .PwmWidth       ( 12                  ),
     .ClockFrequency ( ClockFrequency      ),
@@ -69,7 +71,7 @@ module top_verilator #(
     .td_o   (    ),
 
     // Remaining IO
-    .gp_i      (pwm[7:0]),
+    .gp_i      ({pwm[11], pwm[7:0]}),
     .gp_o      (gp_out),
     .pwm_o     (pwm),
     .spi_rx_i  (spi_loop),
