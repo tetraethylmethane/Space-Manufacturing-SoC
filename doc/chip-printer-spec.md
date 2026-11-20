@@ -35,12 +35,12 @@ on NEMA17 motors (proposal bill of materials).
 
 | Channel | Motor | STEP pin | DIR pin | Notes |
 |---|---|---|---|---|
-| 0 | CoreXY motor A | PMODB 1 (B15) | PMODB 2 (A15) | |
-| 1 | CoreXY motor B | PMODB 3 (B17) | PMODB 4 (A17) | |
-| 2 | Z | PMODB 1, other row (B16) | PMODB 2, other row (A16) | |
-| 3 | Extruder (E) | PMODB 3, other row (C17) | PMODB 4, other row (B18) | Bowden, motor outside the chamber |
+| 0 | CoreXY motor A | R4 | T3 | |
+| 1 | CoreXY motor B | N5 | N4 | |
+| 2 | Z | L5 | M4 | |
+| 3 | Extruder (E) | K4 | L4 | Bowden, motor outside the chamber |
 
-The frame is CoreXY, so channels 0 and 1 are motors, not X and Y. Firmware
+All on PMODD under the pin plan (section 8). The frame is CoreXY, so channels 0 and 1 are motors, not X and Y. Firmware
 converts: A = X + Y, B = X − Y.
 
 What the hardware guarantees:
@@ -75,9 +75,9 @@ thermal cutout and emergency stop (section 5).
 
 | Heater | Power | Switch | PWM channel | Pin |
 |---|---|---|---|---|
-| Hot end | 40 W | MOSFET | TBD | TBD |
-| Bed | 40 W hold in vacuum (100 W in air), ~360 W warm-up | SSR | TBD | TBD |
-| Chamber walls | 25–80 W | TBD | TBD | TBD |
+| Hot end | 40 W | MOSFET | 12 | J4 (M14) |
+| Bed | 40 W hold in vacuum (100 W in air), ~360 W warm-up | SSR | 13 | J5 (M16) |
+| Chamber walls | 25–80 W | TBD | 14 | J6 (L15) |
 
 | Item | Value |
 |---|---|
@@ -88,7 +88,7 @@ thermal cutout and emergency stop (section 5).
 
 | Output | Interface | Pin |
 |---|---|---|
-| LED ring for the camera | GPIO, on/off | TBD |
+| LED ring for the camera | PWM channel 15 | J7 (L16) |
 | Vacuum pump | **not** controlled by the chip; manual, off while printing | — |
 
 There are no fans: the chamber runs at 1 mbar.
@@ -97,21 +97,21 @@ There are no fans: the chamber runs at 1 mbar.
 
 | Quantity | Part | Interface | Address / select | Rate | Valid range | Fault if |
 |---|---|---|---|---|---|---|
-| Nozzle temperature | 2 × MAX6675 thermocouple | SPI, read-only | chip select TBD | 4 Hz (conversion ~0.2 s) | 0–1023 °C | open thermocouple bit set; the two disagree by > TBD °C |
-| Bed and chamber temperature | NTC thermistors | XADC aux inputs | channel TBD | 10 Hz | TBD | open or short circuit |
+| Nozzle temperature | 2 × MAX6675 thermocouple | SPI, read-only | CS0, CS1 | 4 Hz (conversion ~0.2 s) | 0–1023 °C | open thermocouple bit set; the two disagree by > TBD °C |
+| Bed and chamber temperature | NTC thermistors | XADC aux inputs | VAUX0 bed, VAUX8 chamber | 10 Hz | TBD | open or short circuit |
 | Layer thermal image | MLX90640, 32 × 24 | I²C | 0x33 | once per layer | −40–300 °C | no ACK; frame CRC/status bad |
-| Layer image | OV7670, 320 × 240 grey | parallel + SCCB | 0x21 (SCCB) | once per layer | — | frame timeout |
+| Layer image | OV7670, 320 × 240 grey | parallel (PMODC) + SCCB on I²C | 0x21 | once per layer | — | frame timeout |
 | Filament feed | AS5600 magnetic encoder | I²C | 0x36 | 100 Hz | 12-bit angle | feed differs from commanded E by > TBD % |
-| Extrusion force | 1 kg load cell + HX711 | 2-wire (clock, data), GPIO | — | 10 or 80 Hz | TBD | force > TBD (clog) |
+| Extrusion force | 1 kg load cell + HX711 | 2-wire (clock, data), GPIO | B16, A16 | 10 or 80 Hz | TBD | force > TBD (clog) |
 | Vibration | ADXL345 | I²C (see 7.2) | 0x53 | TBD | ±16 g | — |
-| Acoustic | piezo contact disc | XADC aux input | TBD | TBD | — | — |
+| Acoustic | piezo contact disc | XADC aux input | VAUX1 | TBD | — | — |
 | Chamber humidity, gas temperature | BME280 | I²C | 0x76 | 1 Hz | — | — |
-| Off-gassing | MQ-135 | XADC aux input | TBD | 1 Hz | — | above TBD |
+| Off-gassing | MQ-135 | XADC aux input | VAUX9 | 1 Hz | — | above TBD |
 | Chamber pressure | analogue gauge | read by hand for now | — | — | — | — |
 | Controller power | INA226 | I²C | 0x40 | 10 Hz | — | — |
 | Die temperature, FPGA supplies | XADC internal | — | — | continuous | 1.0 V / 1.8 V ± 5 % | out of range |
 
-I²C runs at 400 kHz on one bus (PMODA, other row). The addresses above do not
+I²C runs at 400 kHz on one bus (section 8), shared with the camera's SCCB. The addresses above do not
 clash. The BME280 cannot read 1 mbar (its range starts at 300 hPa), so chamber
 pressure needs its own gauge reading; see 7.5.
 
@@ -179,25 +179,102 @@ an owner and a decision before the printer is wired.
 3. **Heater PWM is far too fast.** Fixed 20 Nov: a 16-bit prescaler per PWM
    channel, down to about 3 Hz (10 Hz with prescale 19530 and max 255).
 4. **No chip selects.** Fixed 20 Nov: four CS outputs in the SPI block (CS
-   register). CS0 is on PMODA pin 4, CS1 on the I²C row pin 3; CS2 and CS3
-   need pins (item 6).
-5. **XADC aux inputs.** The XADC block now reads any aux channels chosen at
-   build time (`AuxMask`). Still open: which channels and pins, from item 6.
-   Aux inputs take 0–1 V only, so thermistor dividers must be scaled to 1 V.
-   The board's potentiometer is on VP/VN, which is useful for testing.
-   Owner: Printer (circuits), Chip (pins).
-6. **Pin budget is tight.** PMODA holds SPI and I²C; PMODB holds STEP/DIR. The
-   camera needs about 14 signals, which takes most of PMODC and PMODD. Driver
-   enables, endstops, chip selects, the HX711 and the LED ring must fit in what
-   is left (servo header, spare Pmod pins). Owner: Lead, with Printer and Chip.
+   register). CS0 and CS1 are pinned (section 8); CS2 and CS3 are not needed.
+5. **XADC aux inputs.** The XADC block reads any aux channels chosen at build
+   time (`AuxMask`); section 8 assigns five. Aux inputs take 0–1 V only, so
+   sensor circuits must be scaled to 1 V. The board's potentiometer is on
+   VP/VN, which is useful for testing. Owner: Printer (circuits).
+6. **Pin budget.** Planned in section 8: every signal has a pin, with one
+   spare. This moves SPI, I²C and motion off the pins tested so far, because
+   only those pins can take analogue inputs. Owner: Lead, with Printer and
+   Chip.
 7. **Chamber pressure** is not read by the chip. Decide whether the gauge
    stays manual or gets an analogue output on an XADC input. Owner: Printer.
 8. **I²C hang on a stuck bus.** Fixed 20 Nov: hardware TIMEOUT (25 ms by
    default); the controller releases the bus and reports it.
 
-## 8. Change log
+
+## 8. Pin plan
+
+**Status:** in `data/pins_boolean.xdc` since 20 Nov, except the camera
+(reserved). Pins are
+from the board schematic (Real Digital, Boolean V2I1, sheets 5, 6, 11, 12).
+Header pin numbers are those of the 2×15 connectors: 1–4 and 10–13 on one
+row, 18–21 and 27–30 on the other, 7–9 and 22–24 the GPIO pins between them.
+
+**Why things move.** XADC aux inputs exist only on bank 15, which is J1
+(PMODA, PMODB). Today SPI, I²C and motion use every analogue-capable pin
+there. The plan gives J1's analogue pairs to the sensors that need them and
+moves the digital signals to J2 (PMODC, PMODD) and the J1 pins that cannot be
+analogue.
+
+**Connectors available:** J1 22 signals, J2 22 signals, four servo headers
+(J4–J7: signal through 510 Ω, GND, VS). Audio and the on-board QSPI flash pins
+are not available. Needed: 47 signals. Spare: 1.
+
+### J1: analogue inputs, buses, load cell, endstops
+
+| Signal | Net | FPGA pin | Header pin | Notes |
+|---|---|---|---|---|
+| Bed NTC (VAUX0 P/N) | JA1_P/N | B13/A13 | 1/2 | Unipolar; N to the sensor ground |
+| Chamber NTC (VAUX8 P/N) | JA2_P/N | B14/A14 | 3/4 | |
+| MQ-135 (VAUX9 P/N) | JA3_P/N | E12/D12 | 30/29 | Divide its 0–5 V output to 1 V |
+| Piezo (VAUX1 P/N) | JB1_P/N | B15/A15 | 10/11 | Biased to 0.5 V |
+| Chamber pressure (VAUX2 P/N) | JB2_P/N | B17/A17 | 12/13 | Reserved for item 7 |
+| I²C SCL / SDA | JA4_P/N | C13/C14 | 28/27 | Camera SCCB shares this bus |
+| HX711 SCK / DOUT | JB3_P/N | B16/A16 | 21/20 | |
+| Endstop X / Y | JB4_P/N | C17/B18 | 19/18 | Pull-up; analogue-capable (VAUX10) if needed |
+| SPI SCK, MOSI, MISO | JAB_0, 1, 2 | C18, E18, G18 | 7, 8, 9 | MOSI only for the loopback test |
+| SPI CS0, CS1 (MAX6675 ×2) | JAB_3, 4 | H18, F18 | 22, 23 | |
+| Endstop Z | JAB_5 | D18 | 24 | |
+
+`AuxMask` becomes `16'h0307` (VAUX0, 1, 2, 8, 9).
+
+### J2: camera and motion
+
+| Signal | Net | FPGA pin | Header pin |
+|---|---|---|---|
+| Camera D0–D3 | JC1_P/N, JC2_P/N | T6, T5, R5, T4 | 1–4 |
+| Camera D4–D7 | JC3_P/N, JC4_P/N | R7, R6, P6, P5 | 30–27 |
+| Camera PCLK, HREF, VSYNC | JCD_0, 1, 2 | M5, L6, K6 | 7, 8, 9 |
+| Camera XCLK | JCD_3 | J6 | 22 |
+| Driver enable (all, active low) | JCD_4 | K3 | 23 |
+| Spare | JCD_5 | M3 | 24 |
+| STEP/DIR A | JD1_P/N | R4/T3 | 10/11 |
+| STEP/DIR B | JD2_P/N | N5/N4 | 12/13 |
+| STEP/DIR Z | JD3_P/N | L5/M4 | 21/20 |
+| STEP/DIR E | JD4_P/N | K4/L4 | 19/18 |
+
+The camera's data and power share PMODC. Its RESET and PWDN are tied on the
+camera board, and its SCCB goes on the I²C bus (address 0x21, no clash). XCLK
+is driven at 12.5 MHz and the camera is sampled with the 50 MHz system clock,
+so no clock-capable pin is needed. All of motion sits on PMODD, so the
+driver board takes one Pmod cable.
+
+### Servo headers: heaters and LED ring
+
+| Output | Header | FPGA pin | PWM channel |
+|---|---|---|---|
+| Hot end | J4 (SERVO0) | M14 | 12 |
+| Bed | J5 (SERVO1) | M16 | 13 |
+| Chamber walls | J6 (SERVO2) | L15 | 14 |
+| Camera LED ring | J7 (SERVO3) | L16 | 15 |
+
+Each header has its own ground and a 510 Ω series resistor, which suits an
+opto-isolator input (about 3 mA). Leave VS unconnected. Channels 12–15 sit
+above the 12 that the demo programs sweep, so a demo cannot switch a heater
+on. The watchdog (WP2) will drive all four low.
+
+The HX711 is read by firmware through GPIO (SCK is output bit 16, DOUT input
+bit 19). Endstops X, Y and Z feed motion channels 0, 1 and 2. On CoreXY an X
+or Y move turns both motors, so for homing X and Y the firmware turns off
+stop-on-endstop for channels 0 and 1, watches the ENDSTOP register and
+aborts; the hardware stop applies as is to Z.
+
+## 9. Change log
 
 | Date | Change |
 |---|---|
 | 20 Nov 2026 | First draft from the chip as built and the proposal's parts list. |
 | 20 Nov 2026 | Items 1, 3, 4 and 8 fixed in the chip; item 5 partly. |
+| 20 Nov 2026 | Pin plan (section 8) applied to the board pin file; items 5 and 6 closed. |

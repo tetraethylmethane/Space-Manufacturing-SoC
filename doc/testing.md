@@ -62,19 +62,19 @@ bash util/setup_synth_boolean.sh sw/c/build/tests/periph_test.vmem   # WSL
 .\util\build_boolean.ps1 -Program                                    # Windows
 ```
 
-The SPI and I²C pins are on PMODA, the bottom half of the long connector on
-the left edge of the board (silkscreen J1; not the "(J1)" under BTN3, which is
-an FPGA pin name). Counting up from the bottom end, positions 1–4 of each row
-are signals and positions 5 and 6 are GND and 3V3. One row carries SPI (1 MOSI,
-2 MISO, 3 SCK); the other carries I²C (1 SCL, 2 SDA). Put a jumper across the
-bottom two pins of the SPI row. If SPI fails and I²C times out, the jumper is
-on the I²C row (SCL shorted to SDA); move it to the other row. Both are safe to
-short. Keep clear of the GND and 3V3 positions. Then open the UART at
-115,200 baud and press reset. Expected:
+Pins follow the pin plan in [chip-printer-spec.md](chip-printer-spec.md),
+section 8. The SPI loopback uses the long connector on the left edge of the
+board (silkscreen J1; not the "(J1)" under BTN3, which is an FPGA pin name).
+On the row that holds header pins 1–15, count up from the bottom end:
+positions 1–4 are PMODA signals, 5 and 6 are GND and 3V3, and 7, 8 and 9 are
+SPI SCK, MOSI and MISO. Put a jumper across positions 8 and 9 (MOSI to MISO).
+Keep clear of 5 and 6. I²C is on the other row (positions 3 and 4 from the
+bottom) and needs nothing. Then open the UART at 115,200 baud and press
+reset. Expected:
 
 - `PASS timer`, `PASS spi`, `PASS i2c`, `PASS xadc` and `PASS motion`, then
   `periph_test: ALL PASS`. Motion needs no motors: it checks timing and
-  positions through the registers. STEP/DIR are on PMODB if you want to see
+  positions through the registers. STEP/DIR are on PMODD if you want to see
   them on a scope.
   Without the jumper, SPI fails with "no byte back" or wrong bytes. With no
   device connected, I²C only checks that an empty address gets no ACK; that

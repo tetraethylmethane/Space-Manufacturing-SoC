@@ -63,33 +63,75 @@ set_property -dict {PACKAGE_PIN V5 IOSTANDARD LVCMOS33} [get_ports {RGB_LED[5]}]
 set_property -dict {PACKAGE_PIN V12 IOSTANDARD LVCMOS33} [get_ports {UART_RX}]
 set_property -dict {PACKAGE_PIN U11 IOSTANDARD LVCMOS33} [get_ports {UART_TX}]
 
-# SPI on PMODA (connector J1, left edge, bottom half), pins 1-3 counted up from
-# the bottom (schematic sheet 5: JA1_P, JA1_N, JA2_P).
-# Jumper pin 1 to pin 2 for the loopback test. MISO is pulled up, so an open
-# pin reads 0xFF.
-set_property -dict {PACKAGE_PIN B13 IOSTANDARD LVCMOS33} [get_ports {SPI_MOSI}]
-set_property -dict {PACKAGE_PIN A13 IOSTANDARD LVCMOS33 PULLUP TRUE} [get_ports {SPI_MISO}]
-set_property -dict {PACKAGE_PIN B14 IOSTANDARD LVCMOS33} [get_ports {SPI_SCK}]
-# Chip selects (active low): CS0 on SPI-row pin 4 (JA2_N), CS1 on the I2C row,
-# pin 3 (JA4_P). CS2 and CS3 have no pins yet.
-set_property -dict {PACKAGE_PIN A14 IOSTANDARD LVCMOS33} [get_ports {SPI_CS_N[0]}]
-set_property -dict {PACKAGE_PIN C13 IOSTANDARD LVCMOS33} [get_ports {SPI_CS_N[1]}]
+# Printer pins, from the pin plan in doc/chip-printer-spec.md (section 8).
+# Header pin numbers are those of the 2x15 connectors J1 and J2 (schematic
+# sheet 5): 1-4 and 10-13 on one row, 18-21 and 27-30 on the other, 7-9 and
+# 22-24 the GPIO pins between them. FPGA pins from sheets 6, 11 and 12.
 
-# I2C on PMODA, the other row, opposite SPI pins 1 and 2 (schematic
-# sheet 5: JA3_P, JA3_N; sheet 11: E12, D12). The internal pull-ups are weak;
+## J1 (bank 15, the only bank with XADC aux inputs)
+
+# Analogue inputs, 0 to 1 V, unipolar: N goes to the sensor ground.
+#   AIN0 bed NTC        VAUX0  JA1  header 1/2
+#   AIN1 piezo          VAUX1  JB1  header 10/11
+#   AIN2 pressure       VAUX2  JB2  header 12/13
+#   AIN3 chamber NTC    VAUX8  JA2  header 3/4
+#   AIN4 MQ-135         VAUX9  JA3  header 30/29
+set_property -dict {PACKAGE_PIN B13 IOSTANDARD LVCMOS33} [get_ports {AIN_P[0]}]
+set_property -dict {PACKAGE_PIN A13 IOSTANDARD LVCMOS33} [get_ports {AIN_N[0]}]
+set_property -dict {PACKAGE_PIN B15 IOSTANDARD LVCMOS33} [get_ports {AIN_P[1]}]
+set_property -dict {PACKAGE_PIN A15 IOSTANDARD LVCMOS33} [get_ports {AIN_N[1]}]
+set_property -dict {PACKAGE_PIN B17 IOSTANDARD LVCMOS33} [get_ports {AIN_P[2]}]
+set_property -dict {PACKAGE_PIN A17 IOSTANDARD LVCMOS33} [get_ports {AIN_N[2]}]
+set_property -dict {PACKAGE_PIN B14 IOSTANDARD LVCMOS33} [get_ports {AIN_P[3]}]
+set_property -dict {PACKAGE_PIN A14 IOSTANDARD LVCMOS33} [get_ports {AIN_N[3]}]
+set_property -dict {PACKAGE_PIN E12 IOSTANDARD LVCMOS33} [get_ports {AIN_P[4]}]
+set_property -dict {PACKAGE_PIN D12 IOSTANDARD LVCMOS33} [get_ports {AIN_N[4]}]
+
+# SPI on the GPIO pins between PMODA and PMODB: SCK 7, MOSI 8, MISO 9,
+# CS0 22, CS1 23. Jumper header pins 8 and 9 for the loopback test. MISO is
+# pulled up, so an open pin reads 0xFF.
+set_property -dict {PACKAGE_PIN C18 IOSTANDARD LVCMOS33} [get_ports {SPI_SCK}]
+set_property -dict {PACKAGE_PIN E18 IOSTANDARD LVCMOS33} [get_ports {SPI_MOSI}]
+set_property -dict {PACKAGE_PIN G18 IOSTANDARD LVCMOS33 PULLUP TRUE} [get_ports {SPI_MISO}]
+set_property -dict {PACKAGE_PIN H18 IOSTANDARD LVCMOS33} [get_ports {SPI_CS_N[0]}]
+set_property -dict {PACKAGE_PIN F18 IOSTANDARD LVCMOS33} [get_ports {SPI_CS_N[1]}]
+
+# I2C on JA4, header 28 (SCL) and 27 (SDA). The internal pull-ups are weak;
 # fit 4.7k pull-ups to 3.3 V when a real device is connected.
-set_property -dict {PACKAGE_PIN E12 IOSTANDARD LVCMOS33 PULLUP TRUE} [get_ports {I2C_SCL}]
-set_property -dict {PACKAGE_PIN D12 IOSTANDARD LVCMOS33 PULLUP TRUE} [get_ports {I2C_SDA}]
+set_property -dict {PACKAGE_PIN C13 IOSTANDARD LVCMOS33 PULLUP TRUE} [get_ports {I2C_SCL}]
+set_property -dict {PACKAGE_PIN C14 IOSTANDARD LVCMOS33 PULLUP TRUE} [get_ports {I2C_SDA}]
 
-# Stepper STEP/DIR on PMODB, the top half of connector J1 (schematic sheet 5:
-# JB1..JB4; sheet 11 for the FPGA pins). Axes 0-3 are X, Y, Z, E.
-#   PMODB pin 1/2: X STEP/DIR   pin 3/4: Y STEP/DIR   (row with JB1, JB2)
-#   PMODB pin 1/2: Z STEP/DIR   pin 3/4: E STEP/DIR   (other row, JB3, JB4)
-set_property -dict {PACKAGE_PIN B15 IOSTANDARD LVCMOS33} [get_ports {MOTION_STEP[0]}]
-set_property -dict {PACKAGE_PIN A15 IOSTANDARD LVCMOS33} [get_ports {MOTION_DIR[0]}]
-set_property -dict {PACKAGE_PIN B17 IOSTANDARD LVCMOS33} [get_ports {MOTION_STEP[1]}]
-set_property -dict {PACKAGE_PIN A17 IOSTANDARD LVCMOS33} [get_ports {MOTION_DIR[1]}]
-set_property -dict {PACKAGE_PIN B16 IOSTANDARD LVCMOS33} [get_ports {MOTION_STEP[2]}]
-set_property -dict {PACKAGE_PIN A16 IOSTANDARD LVCMOS33} [get_ports {MOTION_DIR[2]}]
-set_property -dict {PACKAGE_PIN C17 IOSTANDARD LVCMOS33} [get_ports {MOTION_STEP[3]}]
-set_property -dict {PACKAGE_PIN B18 IOSTANDARD LVCMOS33} [get_ports {MOTION_DIR[3]}]
+# HX711 load-cell amplifier on JB3: SCK header 21, DOUT header 20.
+set_property -dict {PACKAGE_PIN B16 IOSTANDARD LVCMOS33} [get_ports {HX711_SCK}]
+set_property -dict {PACKAGE_PIN A16 IOSTANDARD LVCMOS33 PULLUP TRUE} [get_ports {HX711_DOUT}]
+
+# Endstops X (header 19), Y (18), Z (GPIO, header 24); pulled up, so a switch
+# to ground reads low.
+set_property -dict {PACKAGE_PIN C17 IOSTANDARD LVCMOS33 PULLUP TRUE} [get_ports {ENDSTOP[0]}]
+set_property -dict {PACKAGE_PIN B18 IOSTANDARD LVCMOS33 PULLUP TRUE} [get_ports {ENDSTOP[1]}]
+set_property -dict {PACKAGE_PIN D18 IOSTANDARD LVCMOS33 PULLUP TRUE} [get_ports {ENDSTOP[2]}]
+
+## J2 (bank 34)
+
+# Stepper STEP/DIR on PMODD: A header 10/11, B 12/13, Z 21/20, E 19/18.
+set_property -dict {PACKAGE_PIN R4 IOSTANDARD LVCMOS33} [get_ports {MOTION_STEP[0]}]
+set_property -dict {PACKAGE_PIN T3 IOSTANDARD LVCMOS33} [get_ports {MOTION_DIR[0]}]
+set_property -dict {PACKAGE_PIN N5 IOSTANDARD LVCMOS33} [get_ports {MOTION_STEP[1]}]
+set_property -dict {PACKAGE_PIN N4 IOSTANDARD LVCMOS33} [get_ports {MOTION_DIR[1]}]
+set_property -dict {PACKAGE_PIN L5 IOSTANDARD LVCMOS33} [get_ports {MOTION_STEP[2]}]
+set_property -dict {PACKAGE_PIN M4 IOSTANDARD LVCMOS33} [get_ports {MOTION_DIR[2]}]
+set_property -dict {PACKAGE_PIN K4 IOSTANDARD LVCMOS33} [get_ports {MOTION_STEP[3]}]
+set_property -dict {PACKAGE_PIN L4 IOSTANDARD LVCMOS33} [get_ports {MOTION_DIR[3]}]
+# Shared driver enable, active low, GPIO header 23.
+set_property -dict {PACKAGE_PIN K3 IOSTANDARD LVCMOS33} [get_ports {MOTION_EN_N}]
+
+# Camera (reserved, not in the design yet): D0-D7 on PMODC (T6 T5 R5 T4
+# R7 R6 P6 P5), PCLK M5, HREF L6, VSYNC K6, XCLK J6. Spare: M3.
+
+## Servo headers J4-J7 (bank 14): signal through 510 ohm, plus GND. Leave VS
+## unconnected.
+# Hot end J4, bed J5, chamber walls J6, camera LED ring J7 (PWM channels 12-15).
+set_property -dict {PACKAGE_PIN M14 IOSTANDARD LVCMOS33} [get_ports {HEATER[0]}]
+set_property -dict {PACKAGE_PIN M16 IOSTANDARD LVCMOS33} [get_ports {HEATER[1]}]
+set_property -dict {PACKAGE_PIN L15 IOSTANDARD LVCMOS33} [get_ports {HEATER[2]}]
+set_property -dict {PACKAGE_PIN L16 IOSTANDARD LVCMOS33} [get_ports {HEATER[3]}]

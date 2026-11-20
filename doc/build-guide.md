@@ -191,6 +191,15 @@ are exact to the clock and the firmware only plans. Queues live in LUT RAM to
 keep the flip-flop count down. Endstops stop an axis in hardware. STEP/DIR for
 X, Y, Z and E are on PMODB; enables and endstops are not pinned yet. See [testing.md](testing.md) for how to run each level.
 
+**Status (20 Nov 2026):** pins now follow the pin plan in
+[chip-printer-spec.md](chip-printer-spec.md), section 8. J1 is the only
+connector with XADC aux inputs, so its analogue pairs go to five sensor
+inputs (`XadcAuxMask` 0x0307); SPI moves to the GPIO pins between PMODA and
+PMODB, I²C to JA4, STEP/DIR and the shared driver enable to PMODD, and the
+heaters and LED ring to the servo headers on PWM channels 12–15, out of reach
+of the demo programs. Endstops and the HX711 are pinned too; the camera's
+pins are reserved. The SPI loopback jumper is now J1 header pins 8 and 9.
+
 | Order | Module | Drives | Difficulty |
 |---|---|---|---|
 | 1 | GPIO | LEDs, switches | Trivial — proves the bus |

@@ -9,12 +9,12 @@
 // XADC model returns fixed readings (45.0 C, 1.00 V, 1.80 V, 1.00 V), and GPIO
 // output 15 drives the X endstop. It halts the simulator when done.
 //
-// The board build (periph_test) needs a jumper from PMODA pin 1 (MOSI) to
-// pin 2 (MISO). It skips the PWM measurement (the GPIO inputs are switches
+// The board build (periph_test) needs a jumper from MOSI to MISO: J1 header
+// pins 8 and 9 (doc/testing.md). It skips the PWM measurement (the GPIO inputs are switches
 // there). With nothing on the I2C pins it only checks that an empty address
 // gets no ACK, which fails if SCL or SDA is stuck low. The XADC readings must
 // be within the Spartan-7 operating ranges. The motion test runs without
-// motors (STEP/DIR are on PMODB) and skips the endstop, which is not wired.
+// motors (STEP/DIR are on PMODD) and skips the endstop check.
 // Afterwards it keeps running: the timer interrupt toggles LED 4
 // once a second and prints the tick count, and the RGB LEDs fade.
 
@@ -216,7 +216,7 @@ static void test_spi(void) {
   for (uint32_t v = 0; v < 256; v++) {
     int r = spi_xfer_byte(&spi, v, 10000);
     if (r < 0) {
-      fail("spi", "no byte back (is PMODA pin 1 jumpered to pin 2?)", v, v);
+      fail("spi", "no byte back (are J1 pins 8 and 9 jumpered?)", v, v);
       break;
     }
     if ((uint32_t)r != v) {

@@ -83,7 +83,9 @@ module top_verilator #(
     .motion_step_o   (motion_step),
     .motion_dir_o    (motion_dir),
     .motion_en_o     ( ),
-    .motion_endstop_i(motion_endstop)
+    .motion_endstop_i(motion_endstop),
+    .xadc_vauxp_i    ('0),
+    .xadc_vauxn_i    ('0)
   );
 
   // Virtual UART

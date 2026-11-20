@@ -12,7 +12,7 @@
 // - Debug module.
 // - SPI for driving LCD screen.
 // - I2C controller for sensors.
-// - XADC: die temperature and supply voltages.
+// - XADC: die temperature, supply voltages and auxiliary analogue inputs.
 // - Step/direction motion generator for four stepper axes.
 module ibex_demo_system #(
   parameter int                 GpiWidth       = 8,
@@ -22,6 +22,9 @@ module ibex_demo_system #(
   parameter int unsigned        BaudRate       = 115_200,
   parameter ibex_pkg::regfile_e RegFile        = ibex_pkg::RegFileFPGA,
   parameter                     SRAMInitFile   = "",
+  // XADC auxiliary channels to sample (bit n = VAUXn); the board top level
+  // wires the matching analogue pins to xadc_vaux*_i.
+  parameter logic [15:0]        XadcAuxMask    = 16'h0000,
   // RAM size and base. The FPGA builds keep the defaults (code and data share
   // the IRAM window for now); the compliance simulation (sim_riscof) uses a
   // larger RAM elsewhere because some tests exceed 128 KiB.
@@ -50,6 +53,9 @@ module ibex_demo_system #(
   output logic [3:0]          motion_dir_o,
   output logic [3:0]          motion_en_o,
   input  logic [3:0]          motion_endstop_i,
+  // XADC auxiliary analogue inputs (0 to 1 V); only XadcAuxMask bits are used.
+  input  logic [15:0]         xadc_vauxp_i,
+  input  logic [15:0]         xadc_vauxn_i,
 
   input  logic        tck_i,    // JTAG test clock pad
   input  logic        tms_i,    // JTAG test mode select pad
@@ -462,7 +468,9 @@ module ibex_demo_system #(
   logic [6:0]  xadc_daddr;
   logic [15:0] xadc_do;
 
-  xadc_host u_xadc (
+  xadc_host #(
+    .AuxMask(XadcAuxMask)
+  ) u_xadc (
     .clk_i (clk_sys_i),
     .rst_ni(rst_sys_ni),
 
@@ -481,7 +489,10 @@ module ibex_demo_system #(
   );
 
   `ifdef VERILATOR
-    // No XADC in simulation: a model answers the DRP reads.
+    // No XADC in simulation: a model answers the DRP reads, and the analogue
+    // inputs go nowhere.
+    logic unused_vaux;
+    assign unused_vaux = ^{xadc_vauxp_i, xadc_vauxn_i};
     xadc_model u_xadc_model (
       .clk_i  (clk_sys_i),
       .rst_ni (rst_sys_ni),
@@ -501,7 +512,7 @@ module ibex_demo_system #(
       .INIT_41(16'h21FE),  // continuous sequence, CAL0-3, ALM0-3 off, OT on
       .INIT_42(16'h0400),  // DCLK divide by 4
       .INIT_48(16'h4F01),  // CAL, TEMP, VCCINT, VCCAUX, VP/VN, VCCBRAM
-      .INIT_49(16'h0000)   // no auxiliary channels
+      .INIT_49(XadcAuxMask)  // auxiliary channels, unipolar
     ) u_xadc_prim (
       .DCLK        (clk_sys_i),
       .RESET       (~rst_sys_ni),
@@ -513,8 +524,8 @@ module ibex_demo_system #(
       .DRDY        (xadc_drdy),
       .VP          (1'b0),
       .VN          (1'b0),
-      .VAUXP       (16'h0),
-      .VAUXN       (16'h0),
+      .VAUXP       (xadc_vauxp_i),
+      .VAUXN       (xadc_vauxn_i),
       .CONVST      (1'b0),
       .CONVSTCLK   (1'b0),
       .ALM         (),
