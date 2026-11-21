@@ -206,6 +206,22 @@ enabled it cannot be disabled, and a kick with the wrong key trips it. It
 passes its block test (checked against four deliberately broken versions) and
 the system test, where a heater channel is looped back to a GPIO input.
 
+**Status (21 Nov 2026):** the last two Stage 3 blocks are written and pass in
+simulation. The QSPI streamer (`rtl/system/qspi_stream.sv`, `0x1000_9000`)
+reads the configuration flash through STARTUPE2 (its clock is the dedicated
+CCLK pin) into a 16-word FIFO, pausing the clock when the FIFO is full; a
+quad read moves about 5.6 MB/s at the reset clock of 12.5 MHz. Its generic
+command engine also reads the ID and status and can set the flash's QUAD bit.
+Weights go at flash offset 0x400000, after the bitstream
+(`util/program_flash_boolean.tcl`). The camera block
+(`rtl/system/cam_capture.sv`, `0x1000_8000`) drives XCLK, samples PCLK, HREF,
+VSYNC and D with the system clock, keeps the Y bytes and writes them to the
+frame buffer at `0x0004_0000`. Both block tests were run against deliberately
+broken versions of their block: the QSPI test caught all seven, the camera
+test six of eight; the two it missed cannot show in simulation (a write past
+the end of the RAM array, and a sampling point that only matters above the
+supported PCLK).
+
 | Order | Module | Drives | Difficulty |
 |---|---|---|---|
 | 1 | GPIO | LEDs, switches | Trivial — proves the bus |
@@ -266,6 +282,13 @@ Two things routinely go wrong here:
 
 Capture greyscale directly by taking the Y bytes from YUV422 and discarding UV.
 This halves your bandwidth and skips the debayering problem entirely.
+
+As built (21 Nov), the capture is sampled rather than clocked by PCLK, which
+avoids the clock-domain crossing: the camera's CLKRC divider keeps PCLK at a
+few MHz, and the block test shows it works up to about 12 MHz with no fixed
+relation to the system clock. The register table in `sw/c/common/camera.c`
+follows the Linux ov7670 driver's QVGA settings; it still needs checking on a
+real camera.
 
 ---
 

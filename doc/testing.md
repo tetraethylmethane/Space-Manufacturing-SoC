@@ -24,6 +24,8 @@ Needs Verilator 5 (uses `--binary --timing`). Takes about a minute.
 | Motion | Pin timing on every step (STEP width, DIR never moving while STEP is high, DIR setup before the next step); constant speed and acceleration exact to the clock; the minimum interval enforced; segments joining with no gap, including a change of direction; two axes started together stepping on the same clock; queue full, overflow and abort; the endstop stopping an axis and emptying its queue, moving away allowed and moving towards it again refused; DIR inversion |
 | XADC | Against a DRP model (`xadc_model.sv`): every register holds the model's value after a pass and follows changes; with aux channels 0 and 2 enabled, they read the model and others read 0; the pass counter runs at the expected rate; only status registers are read over DRP, one read at a time; writes ignored, unused offsets read 0 |
 | I²C | Against two target models on one bus (`i2c_target.sv`, EEPROM-like, one of them stretching the clock): reset rate 100 kHz or slower; SCL period, high and low phases; SDA setup before SCL rises and no change as SCL falls; START, repeated START and STOP seen on the wires; multi-byte write and read-back; NACK reported for an empty address and cleared by the next command; clock stretching waited out; commands while busy dropped; a device holding SCL low makes the controller give up after TIMEOUT clocks, release both lines and flag it, and the next command works; TIMEOUT 0 waits indefinitely; stretching honoured at PRESCALE 1 |
+| QSPI | Against an S25FL128S model (`qspi_flash_model.sv`) that starts with QUAD clear: on every clock, no bus contention, SCK low when CS falls, DQ0 steady while SCK is high, SCK high for exactly DIV + 1 clocks; eight wake clocks with CS high after reset; flash ID; fast and plain reads at DIV 0–3 with partial last words; a quad read before QUAD is set returns the pull-ups; write enable and write registers set QUAD; quad reads across the top of the address space; with nobody reading, the FIFO fills, SCK stops low with CS low and no byte is lost; registers and START locked while busy; ABORT; underflow; 300 random transfers |
+| Camera | Against an OV7670 model (`ov7670_model.sv`): XCLK at a quarter of the clock and off on request; every pixel of a 320 × 240 frame; both byte orders; cropping to a smaller WIDTH and HEIGHT; a short line and a short frame flagged; a camera clock unrelated to the system clock at 6.1, 10.9 and 11.9 MHz PCLK; a frame larger than the buffer flagged and its first 76,800 pixels kept; timeout with no camera clock; ABORT; frame buffer writes and reads past the end return `err` |
 | Watchdog | Heaters held off at reset and while disabled, whatever is written; heater enable equals "enabled and not expired" on every clock; ENABLE and TIMEOUT locked once enabled; kicks every 100 clocks keep it armed; without kicks it expires exactly TIMEOUT + 1 clocks after the last one; a kick does not re-arm it, a wrong clear value does not, the key does; a wrong kick expires it on the next clock; the expiry count, counting once per expiry and saturating |
 
 ## 2. Peripheral test in simulation
@@ -32,7 +34,8 @@ Needs Verilator 5 (uses `--binary --timing`). Takes about a minute.
 interrupts and the real drivers. The Verilator top level loops SPI MOSI back to
 MISO, feeds PWM channels 0–7 into the GPIO inputs so the firmware can
 measure them, feeds heater channel 11 into GPIO input 8, puts the I²C
-target model at address 0x50, and replaces the
+target model at address 0x50, connects the flash model (QUAD set) and an
+OV7670 model sending 32 × 8 frames, and replaces the
 XADC (which Verilator cannot simulate) with the same model as its block test.
 
 ```bash
@@ -52,6 +55,8 @@ The UART log (`~/space-am-soc-sim/run/uart0.log`) ends with
 | XADC | Readings converted by the driver match the model's 45.0 °C, 1.00 V, 1.80 V, 1.00 V and 0.25 V on VP/VN |
 | I²C | At 400 kHz: an empty address gets NACK; four bytes written to 0x50 and read back with a repeated START; the next byte still holds the model's fill pattern |
 | Watchdog | A heater channel set fully on stays off until the watchdog is enabled; enable and timeout cannot be undone; regular kicks keep it armed; it expires once kicks stop, and the heater goes off; a kick does not re-arm it, the clear key does; a wrong kick value trips it at once. The board build checks the registers only |
+| QSPI | Flash ID; 256 bytes by fast read at two clock rates match each other and the model; a quad read matches them and its time is printed (about 2,300 cycles) |
+| Camera | A 32 × 8 frame captured cleanly, every pixel matching the model's pattern |
 
 ## 3. On the board
 
@@ -75,8 +80,9 @@ Keep clear of 5 and 6. I²C is on the other row (positions 3 and 4 from the
 bottom) and needs nothing. Then open the UART at 115,200 baud and press
 reset. Expected:
 
-- `PASS timer`, `PASS spi`, `PASS i2c`, `PASS xadc`, `PASS motion` and
-  `PASS watchdog`, then
+- `PASS timer`, `PASS spi`, `PASS i2c`, `PASS xadc`, `PASS motion`,
+  `PASS watchdog` and `PASS qspi`, then `SKIP camera` if no camera is
+  fitted, then
   `periph_test: ALL PASS`. Motion needs no motors: it checks timing and
   positions through the registers. STEP/DIR are on PMODD if you want to see
   them on a scope.
@@ -86,6 +92,11 @@ reset. Expected:
   and the three supplies, which must be within the Spartan-7 ranges (1.0 V and
   1.8 V, ±5 %; 10–85 °C), plus the potentiometer voltage on VP/VN: turn the
   knob next to the power switch and it changes between 0 and 1,000 mV.
+  The QSPI test reads the on-board flash: the ID must be the S25FL128S's,
+  and two reads at different speeds must agree. It prints the first word and
+  CR1. If CR1 bit 1 (QUAD) is set it also checks a quad read; if not, it says
+  so and skips it. With an OV7670 on PMODC, the camera test configures it
+  over I²C, captures 320 × 240 and prints the mean grey level.
 - `tick 1`, `tick 2`, … once a second, with LED 4 toggling on each tick.
 - Both RGB LEDs fading, in opposite directions.
 

@@ -86,6 +86,8 @@ filesets:
     files:
       - dv/blocks/i2c_target.sv: { file_type: systemVerilogSource }
       - dv/blocks/xadc_model.sv: { file_type: systemVerilogSource }
+      - dv/blocks/qspi_flash_model.sv: { file_type: systemVerilogSource }
+      - dv/blocks/ov7670_model.sv: { file_type: systemVerilogSource }
       - dv/verilator/top_verilator.sv: { file_type: systemVerilogSource }
       - dv/verilator/ibex_demo_system.cc: { file_type: cppSource }
       - dv/verilator/ibex_demo_system.h:  { file_type: cppSource, is_include_file: true}

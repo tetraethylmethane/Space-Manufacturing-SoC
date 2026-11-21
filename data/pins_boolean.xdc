@@ -125,8 +125,21 @@ set_property -dict {PACKAGE_PIN L4 IOSTANDARD LVCMOS33} [get_ports {MOTION_DIR[3
 # Shared driver enable, active low, GPIO header 23.
 set_property -dict {PACKAGE_PIN K3 IOSTANDARD LVCMOS33} [get_ports {MOTION_EN_N}]
 
-# Camera (reserved, not in the design yet): D0-D7 on PMODC (T6 T5 R5 T4
-# R7 R6 P6 P5), PCLK M5, HREF L6, VSYNC K6, XCLK J6. Spare: M3.
+# OV7670 camera: D0-D7 on PMODC, PCLK/HREF/VSYNC/XCLK on JCD_0-3. PCLK is
+# sampled by the system clock, so it needs no clock-capable pin. Spare: M3.
+set_property -dict {PACKAGE_PIN T6 IOSTANDARD LVCMOS33} [get_ports {CAM_D[0]}]
+set_property -dict {PACKAGE_PIN T5 IOSTANDARD LVCMOS33} [get_ports {CAM_D[1]}]
+set_property -dict {PACKAGE_PIN R5 IOSTANDARD LVCMOS33} [get_ports {CAM_D[2]}]
+set_property -dict {PACKAGE_PIN T4 IOSTANDARD LVCMOS33} [get_ports {CAM_D[3]}]
+set_property -dict {PACKAGE_PIN R7 IOSTANDARD LVCMOS33} [get_ports {CAM_D[4]}]
+set_property -dict {PACKAGE_PIN R6 IOSTANDARD LVCMOS33} [get_ports {CAM_D[5]}]
+set_property -dict {PACKAGE_PIN P6 IOSTANDARD LVCMOS33} [get_ports {CAM_D[6]}]
+set_property -dict {PACKAGE_PIN P5 IOSTANDARD LVCMOS33} [get_ports {CAM_D[7]}]
+# Pull-downs keep VSYNC, HREF and PCLK idle when no camera is fitted.
+set_property -dict {PACKAGE_PIN M5 IOSTANDARD LVCMOS33 PULLDOWN TRUE} [get_ports {CAM_PCLK}]
+set_property -dict {PACKAGE_PIN L6 IOSTANDARD LVCMOS33 PULLDOWN TRUE} [get_ports {CAM_HREF}]
+set_property -dict {PACKAGE_PIN K6 IOSTANDARD LVCMOS33 PULLDOWN TRUE} [get_ports {CAM_VSYNC}]
+set_property -dict {PACKAGE_PIN J6 IOSTANDARD LVCMOS33} [get_ports {CAM_XCLK}]
 
 ## Servo headers J4-J7 (bank 14): signal through 510 ohm, plus GND. Leave VS
 ## unconnected.
@@ -135,3 +148,11 @@ set_property -dict {PACKAGE_PIN M14 IOSTANDARD LVCMOS33} [get_ports {HEATER[0]}]
 set_property -dict {PACKAGE_PIN M16 IOSTANDARD LVCMOS33} [get_ports {HEATER[1]}]
 set_property -dict {PACKAGE_PIN L15 IOSTANDARD LVCMOS33} [get_ports {HEATER[2]}]
 set_property -dict {PACKAGE_PIN L16 IOSTANDARD LVCMOS33} [get_ports {HEATER[3]}]
+
+## Configuration flash (S25FL128S, bank 14): weights stream from it after
+## configuration. Its clock is CCLK (C8), driven through STARTUPE2.
+set_property -dict {PACKAGE_PIN M13 IOSTANDARD LVCMOS33} [get_ports {QSPI_CS_N}]
+set_property -dict {PACKAGE_PIN K17 IOSTANDARD LVCMOS33} [get_ports {QSPI_DQ[0]}]
+set_property -dict {PACKAGE_PIN K18 IOSTANDARD LVCMOS33} [get_ports {QSPI_DQ[1]}]
+set_property -dict {PACKAGE_PIN L14 IOSTANDARD LVCMOS33 PULLUP TRUE} [get_ports {QSPI_DQ[2]}]
+set_property -dict {PACKAGE_PIN M15 IOSTANDARD LVCMOS33 PULLUP TRUE} [get_ports {QSPI_DQ[3]}]

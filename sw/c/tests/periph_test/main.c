@@ -1,4 +1,5 @@
-// Peripheral test: timer, PWM, SPI, I2C, XADC and motion, run on the whole system.
+// Peripheral test: timer, PWM, SPI, I2C, XADC, motion, watchdog, the QSPI
+// streamer and camera capture, run on the whole system.
 //
 // Prints "PASS <block>" or "FAIL <block>: <reason>" per block over the UART,
 // then "periph_test: ALL PASS" or "periph_test: FAILED".
@@ -20,11 +21,13 @@
 
 #include <stdbool.h>
 
+#include "camera.h"
 #include "demo_system.h"
 #include "dev_access.h"
 #include "i2c.h"
 #include "motion.h"
 #include "pwm.h"
+#include "qspi.h"
 #include "spi.h"
 #include "timer.h"
 #include "watchdog.h"
@@ -473,6 +476,140 @@ static void test_watchdog(void) {
   if (failures == before) pass("watchdog");
 }
 
+// ---------------------------------------------------------------- QSPI ---
+
+// The flash must answer with the S25FL128S ID. In simulation the model's
+// contents are a known function of the address, so single and quad reads are
+// checked against it. On the board the contents are whatever was programmed:
+// two fast reads must agree, and a quad read must match them when CR1 QUAD is
+// set (it is not set by this test; flash writes are left to qspi_enable_quad).
+#define QSPI_TEST_BYTES 256
+static uint32_t qspi_buf[2][QSPI_TEST_BYTES / 4];
+
+#ifdef PERIPH_TEST_SIM
+static uint8_t flash_byte_at(uint32_t a) {
+  return (uint8_t)(((a & 0xFF) * 0x1D) ^ ((a >> 8) & 0xFF) ^ (((a >> 16) & 0xF) << 4) ^
+                   ((a >> 20) & 0xF) ^ 0xA5);
+}
+
+static void check_flash(const char *why, const uint32_t *buf, uint32_t addr, uint32_t len) {
+  for (uint32_t i = 0; i < len; i++) {
+    uint8_t got = (uint8_t)(buf[i / 4] >> (8 * (i % 4)));
+    if (got != flash_byte_at(addr + i)) {
+      fail("qspi", why, got, flash_byte_at(addr + i));
+      return;
+    }
+  }
+}
+#endif
+
+static bool same(const uint32_t *a, const uint32_t *b, uint32_t words) {
+  for (uint32_t i = 0; i < words; i++) {
+    if (a[i] != b[i]) return false;
+  }
+  return true;
+}
+
+static void test_qspi(void) {
+  int before = failures;
+  uint32_t id = qspi_read_small(QSPI_BASE, QSPI_CMD_READ_ID, 3);
+  if (id != FLASH_ID_S25FL128S) fail("qspi", "flash ID", id, FLASH_ID_S25FL128S);
+  uint32_t cr1 = qspi_read_small(QSPI_BASE, QSPI_CMD_READ_CR1, 1) & 0xFF;
+
+#ifdef PERIPH_TEST_SIM
+  const uint32_t addr = 0x123456;
+#else
+  const uint32_t addr = 0;
+#endif
+  const uint32_t words = QSPI_TEST_BYTES / 4;
+  if (qspi_read(QSPI_BASE, QSPI_CMD_FAST_READ, addr, qspi_buf[0], QSPI_TEST_BYTES) != 0) {
+    fail("qspi", "underflow on fast read", 1, 0);
+  }
+  qspi_set_div(QSPI_BASE, 3);
+  qspi_read(QSPI_BASE, QSPI_CMD_FAST_READ, addr, qspi_buf[1], QSPI_TEST_BYTES);
+  qspi_set_div(QSPI_BASE, 1);
+  if (!same(qspi_buf[0], qspi_buf[1], words)) fail("qspi", "fast reads at two speeds differ", 0, 0);
+#ifdef PERIPH_TEST_SIM
+  check_flash("fast read data", qspi_buf[0], addr, QSPI_TEST_BYTES);
+#endif
+
+  if (cr1 & FLASH_CR1_QUAD) {
+    uint32_t t = get_mcycle();
+    qspi_read(QSPI_BASE, QSPI_CMD_QUAD_READ, addr, qspi_buf[1], QSPI_TEST_BYTES);
+    t = get_mcycle() - t;
+    if (!same(qspi_buf[0], qspi_buf[1], words)) fail("qspi", "quad read differs from fast read", 0, 0);
+    puts("qspi: quad read of ");
+    putdec(QSPI_TEST_BYTES);
+    puts(" bytes in ");
+    putdec(t);
+    puts(" cycles\n");
+  } else {
+    puts("qspi: CR1 QUAD not set, quad read skipped\n");
+  }
+#ifdef PERIPH_TEST_SIM
+  if (!(cr1 & FLASH_CR1_QUAD)) fail("qspi", "model CR1 QUAD", cr1, FLASH_CR1_QUAD);
+#else
+  puts("qspi: first word ");
+  puthex(qspi_buf[0][0]);
+  puts(", CR1 ");
+  puthex(cr1);
+  putchar('\n');
+#endif
+  if (failures == before) pass("qspi");
+}
+
+// --------------------------------------------------------------- Camera ---
+
+// Simulation: the camera model sends 32 x 8 frames whose pixel (x, y) is
+// Y(0, 0) + x + 3y. Board: if an OV7670 answers on SCCB, configure QVGA and
+// capture one 320 x 240 frame; without a camera the test is skipped.
+static void test_camera(void) {
+  int before = failures;
+#ifdef PERIPH_TEST_SIM
+  const uint32_t w = 32, h = 8;
+#else
+  const uint32_t w = 320, h = 240;
+  int err = ov7670_init_qvga(I2C_BASE);
+  if (err == -1) {
+    puts("SKIP camera: no OV7670 on SCCB\n");
+    return;
+  }
+  if (err) {
+    fail("camera", "OV7670 setup", (uint32_t)err, 0);
+    return;
+  }
+  wait_cycles(SYSCLK_FREQ / 2);  // let exposure settle
+#endif
+  uint32_t st = cam_capture(CAMERA_BASE, w, h);
+  if (st != CAM_STATUS_DONE) fail("camera", "capture status", st, CAM_STATUS_DONE);
+  uint32_t lines = DEV_READ(CAMERA_BASE + CAM_LINES);
+  if (lines != h) fail("camera", "lines", lines, h);
+
+  const volatile uint8_t *fb = (const volatile uint8_t *)FBUF_BASE;
+#ifdef PERIPH_TEST_SIM
+  uint8_t y0 = fb[0];
+  for (uint32_t y = 0; y < h; y++) {
+    for (uint32_t x = 0; x < w; x++) {
+      uint8_t exp = (uint8_t)(y0 + x + 3 * y);
+      if (fb[y * w + x] != exp) {
+        fail("camera", "pixel", fb[y * w + x], exp);
+        y = h;
+        break;
+      }
+    }
+  }
+#else
+  uint32_t sum = 0;
+  for (uint32_t i = 0; i < w * h; i += 64) sum += fb[i];
+  puts("camera: mean grey ");
+  putdec(sum / (w * h / 64));
+  puts(", line length ");
+  putdec(DEV_READ(CAMERA_BASE + CAM_LINE_LEN));
+  putchar('\n');
+#endif
+  if (failures == before) pass("camera");
+}
+
 // ----------------------------------------------------------------- main ---
 
 int main(void) {
@@ -486,6 +623,8 @@ int main(void) {
   test_xadc();
   test_motion();
   test_watchdog();
+  test_qspi();
+  test_camera();
   puts(failures ? "periph_test: FAILED\n" : "periph_test: ALL PASS\n");
 
 #ifdef PERIPH_TEST_SIM

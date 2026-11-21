@@ -61,7 +61,7 @@ Every window is a power of two and aligned to its size. A device is selected by
 |---|---|---|---|
 | `0x0000_0000` | 128 KiB | Instruction RAM (BRAM); Ibex boots at `0x0000_0080` | Populated, holds code and data for now |
 | `0x0002_0000` | 128 KiB | Data RAM (BRAM), 64 KiB to be populated | Reserved |
-| `0x0004_0000` | 128 KiB | Frame buffer (BRAM), 75 KiB used for 320×240 greyscale | Reserved |
+| `0x0004_0000` | 128 KiB | Frame buffer (BRAM), 75 KiB used for 320×240 greyscale | Populated |
 | `0x1000_0000` | 4 KiB | GPIO: LEDs, switches, buttons | Populated |
 | `0x1000_1000` | 4 KiB | UART | Populated |
 | `0x1000_2000` | 4 KiB | Timer (`mtime` at +0x0, `mtimecmp` at +0x8) | Populated |
@@ -70,8 +70,8 @@ Every window is a power of two and aligned to its size. A device is selected by
 | `0x1000_5000` | 4 KiB | PWM (heaters) | Populated |
 | `0x1000_6000` | 4 KiB | Step/dir motion | Populated |
 | `0x1000_7000` | 4 KiB | XADC interface | Populated |
-| `0x1000_8000` | 4 KiB | Camera capture control | Reserved |
-| `0x1000_9000` | 4 KiB | QSPI weight streamer | Reserved |
+| `0x1000_8000` | 4 KiB | Camera capture control | Populated |
+| `0x1000_9000` | 4 KiB | QSPI weight streamer | Populated |
 | `0x1000_F000` | 4 KiB | Simulation control (Verilator only) | Populated |
 | `0x1001_0000` | 4 KiB | Error counters / FDIR (WP2) | Reserved |
 | `0x1001_1000` | 4 KiB | Heater watchdog (WP2) | Populated |
@@ -137,6 +137,23 @@ Notes:
   +0x14 (saturating 16-bit). The PWM channels marked in `HeaterMask` (12–15 on
   the Boolean Board) are held low unless the watchdog is armed, so a program
   that never enables it cannot switch a heater on.
+- **QSPI streamer registers:** CTRL +0x00 (write bit 0 START, bit 1 ABORT;
+  read bit 0 BUSY), CMD +0x04 (opcode in bits 7:0, bit 8 send a 24-bit
+  address, bit 9 quad data, dummy clocks in 15:12, bytes from TXDATA in
+  18:16; reset `0x810B`, fast read), ADDR +0x08, LEN +0x0C (bytes to read, 0
+  for a command alone), DIV +0x10 (SCK = clock / (2(DIV+1)); reset 1,
+  12.5 MHz), TXDATA +0x14, STATUS +0x18 (busy, done, underflow, aborted, FIFO
+  level in 12:8), DATA +0x1C (pops one word; first byte in bits 7:0), REMAIN
+  +0x20. The FIFO holds 16 words; while it is full SCK stops, so no data is
+  lost. Quad read is CMD `0x836B`, and needs the flash's CR1 QUAD bit.
+- **Camera registers:** CTRL +0x00 (write bit 0 CAPTURE, bit 1 ABORT; read
+  bit 0 BUSY), STATUS +0x04 (busy, done, timeout, short frame, line error,
+  overflow, aborted), WIDTH +0x08 (reset 320, a multiple of 4), HEIGHT +0x0C
+  (reset 240), FORMAT +0x10 (bit 0: Y in the second byte of each pair),
+  TIMEOUT +0x14 (clocks; reset 2 s), LINES +0x18, FRAMES +0x1C, XCLK +0x20
+  (bit 0, reset on), LINE_LEN +0x24. A capture stores one frame's Y bytes in
+  the frame buffer, pixel *n* at byte *n*. The frame buffer is read-only from
+  the bus: writes, and reads past 76,800 bytes, return `err`.
 - **PWM registers:** channel *n* has its pulse width at +8*n*, its period
   (counter maximum) at +8*n*+4, low 8 bits used, and a 16-bit prescaler at
   +0x400+4*n* (the counter advances every prescale+1 clocks; reset 0). PWM
@@ -157,5 +174,6 @@ Notes:
 | 20 Nov 2026 | SPI gains DIV (+0xC) and CS (+0x10); PWM gains prescalers at +0x400; I²C gains TIMEOUT (+0x10) and a timeout status bit; XADC gains optional aux channels at +0x40. Addresses unchanged. | Mismatches found while drafting the chip-to-printer spec: the thermocouples need a slower SPI and chip selects, heaters on relays need slow PWM, and a stuck I²C bus hung the controller. |
 | 13 Nov 2026 | Step/dir motion populated at its reserved address. | The printer's four axes. |
 | 20 Nov 2026 | Heater watchdog populated at its reserved address. | A crash or a hang must not leave a heater on. |
+| 21 Nov 2026 | QSPI weight streamer, camera capture and frame buffer populated at their reserved addresses. | Model weights from flash and the layer image. |
 | 1 Nov 2026 | XADC interface populated at its reserved address. | On-chip temperature and supply readings, needed for the power and thermal measurements. |
 | 1 Nov 2026 | I²C master populated at its reserved address. SPI instance set to mode 0 (it was built as mode 1). | First sensor bus. The SPI block test and its timing fix cover mode 0, but the system used mode 1. |

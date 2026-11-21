@@ -30,7 +30,17 @@ module top_boolean (
   // XADC aux pairs, in VAUX order: 0 bed NTC (VAUX0), 1 piezo (VAUX1),
   // 2 chamber pressure (VAUX2), 3 chamber NTC (VAUX8), 4 MQ-135 (VAUX9).
   input  [4:0]        AIN_P,
-  input  [4:0]        AIN_N
+  input  [4:0]        AIN_N,
+  // Configuration flash (S25FL128S). Its clock is the dedicated CCLK pin,
+  // reached through STARTUPE2 below.
+  output              QSPI_CS_N,
+  inout  [3:0]        QSPI_DQ,
+  // OV7670 camera on PMODC and the JCD GPIO pins; sampled, not clocked.
+  output              CAM_XCLK,
+  input               CAM_PCLK,
+  input               CAM_HREF,
+  input               CAM_VSYNC,
+  input  [7:0]        CAM_D
 );
   localparam logic [15:0] AuxMask = 16'h0307;  // must match the AIN mapping below
 
@@ -41,6 +51,8 @@ module top_boolean (
   logic [1:0] unused_spi_cs;  // CS2 and CS3 are not needed
   logic [3:0] motion_en;
   logic [5:0] unused_pwm;     // PWM channels 6-11 have no pins
+  logic       qspi_sck;
+  logic [3:0] qspi_dq_o, qspi_dq_oe;
 
   // I2C pads are open drain: pull low or let the pull-up win.
   assign I2C_SCL = i2c_scl_oe ? 1'b0 : 1'bz;
@@ -87,6 +99,18 @@ module top_boolean (
     .xadc_vauxp_i({6'b0, AIN_P[4:3], 5'b0, AIN_P[2:0]}),
     .xadc_vauxn_i({6'b0, AIN_N[4:3], 5'b0, AIN_N[2:0]}),
 
+    .qspi_sck_o(qspi_sck),
+    .qspi_cs_no(QSPI_CS_N),
+    .qspi_dq_o(qspi_dq_o),
+    .qspi_dq_oe_o(qspi_dq_oe),
+    .qspi_dq_i(QSPI_DQ),
+
+    .cam_xclk_o(CAM_XCLK),
+    .cam_pclk_i(CAM_PCLK),
+    .cam_href_i(CAM_HREF),
+    .cam_vsync_i(CAM_VSYNC),
+    .cam_d_i(CAM_D),
+
     .trst_ni(1'b1),
     .tms_i(),
     .tck_i(),
@@ -95,6 +119,31 @@ module top_boolean (
   );
 
   assign MOTION_EN_N = ~motion_en[0];
+
+  for (genvar i = 0; i < 4; i++) begin : g_qspi_dq
+    assign QSPI_DQ[i] = qspi_dq_oe[i] ? qspi_dq_o[i] : 1'bz;
+  end
+
+  // The flash clock leaves on CCLK. STARTUPE2 drops the first clocks after
+  // configuration; the streamer sends wake clocks for that.
+  STARTUPE2 #(
+    .PROG_USR("FALSE"),
+    .SIM_CCLK_FREQ(0.0)
+  ) u_startup (
+    .CFGCLK   (),
+    .CFGMCLK  (),
+    .EOS      (),
+    .PREQ     (),
+    .CLK      (1'b0),
+    .GSR      (1'b0),
+    .GTS      (1'b0),
+    .KEYCLEARB(1'b1),
+    .PACK     (1'b0),
+    .USRCCLKO (qspi_sck),
+    .USRCCLKTS(1'b0),
+    .USRDONEO (1'b1),
+    .USRDONETS(1'b1)
+  );
 
   logic IO_RST_N;
   assign IO_RST_N = ~IO_RST;

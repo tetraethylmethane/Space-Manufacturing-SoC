@@ -34,6 +34,45 @@ module top_verilator #(
   logic        unused_motion;
   assign unused_motion = ^{motion_step, motion_dir, gp_out[14:0]};
 
+  // SPI flash model with QUAD set, as on a board whose flash was programmed
+  // for x4 reads. Lines nobody drives read high, like the board pull-ups.
+  logic       qspi_sck, qspi_cs_n;
+  logic [3:0] qspi_m_dq, qspi_m_oe, qspi_f_dq, qspi_f_oe, qspi_dq;
+  for (genvar i = 0; i < 4; i++) begin : g_qspi_dq
+    assign qspi_dq[i] = qspi_m_oe[i] ? qspi_m_dq[i] : qspi_f_oe[i] ? qspi_f_dq[i] : 1'b1;
+  end
+
+  qspi_flash_model #(.QuadInit(1'b1)) u_flash (
+    .rst_ni,
+    .sck_i  (qspi_sck),
+    .cs_ni  (qspi_cs_n),
+    .dq_i   (qspi_dq),
+    .dq_o   (qspi_f_dq),
+    .dq_oe_o(qspi_f_oe)
+  );
+
+  // OV7670 model running from the camera block's XCLK, sending 32 x 8 frames
+  // (the firmware sets WIDTH and HEIGHT to match).
+  logic       cam_xclk, cam_pclk, cam_href, cam_vsync;
+  logic [7:0] cam_d;
+  int         cam_frame;
+  logic       unused_cam;
+  assign unused_cam = ^cam_frame;
+
+  ov7670_model u_cam (
+    .rst_ni,
+    .xclk_i      (cam_xclk),
+    .width_i     (16'd32),
+    .height_i    (16'd8),
+    .short_line_i(16'hFFFF),
+    .yodd_i      (1'b0),
+    .pclk_o      (cam_pclk),
+    .href_o      (cam_href),
+    .vsync_o     (cam_vsync),
+    .d_o         (cam_d),
+    .frame_o     (cam_frame)
+  );
+
   i2c_target #(.Addr(7'h50)) u_i2c_target (
     .clk_i,
     .rst_ni,
@@ -87,7 +126,17 @@ module top_verilator #(
     .motion_en_o     ( ),
     .motion_endstop_i(motion_endstop),
     .xadc_vauxp_i    ('0),
-    .xadc_vauxn_i    ('0)
+    .xadc_vauxn_i    ('0),
+    .qspi_sck_o      (qspi_sck),
+    .qspi_cs_no      (qspi_cs_n),
+    .qspi_dq_o       (qspi_m_dq),
+    .qspi_dq_oe_o    (qspi_m_oe),
+    .qspi_dq_i       (qspi_dq),
+    .cam_xclk_o      (cam_xclk),
+    .cam_pclk_i      (cam_pclk),
+    .cam_href_i      (cam_href),
+    .cam_vsync_i     (cam_vsync),
+    .cam_d_i         (cam_d)
   );
 
   // Virtual UART

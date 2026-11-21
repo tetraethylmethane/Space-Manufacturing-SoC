@@ -15,6 +15,8 @@
 // - XADC: die temperature, supply voltages and auxiliary analogue inputs.
 // - Step/direction motion generator for four stepper axes.
 // - Heater watchdog: heater PWM channels are on only while firmware kicks it.
+// - QSPI weight streamer: reads model weights from the configuration flash.
+// - Camera capture (OV7670) and its greyscale frame buffer.
 module ibex_demo_system #(
   parameter int                 GpiWidth       = 8,
   parameter int                 GpoWidth       = 16,
@@ -60,6 +62,19 @@ module ibex_demo_system #(
   // XADC auxiliary analogue inputs (0 to 1 V); only XadcAuxMask bits are used.
   input  logic [15:0]         xadc_vauxp_i,
   input  logic [15:0]         xadc_vauxn_i,
+  // SPI flash for model weights. The board top level resolves the DQ lines
+  // and routes SCK to the configuration clock pin.
+  output logic                qspi_sck_o,
+  output logic                qspi_cs_no,
+  output logic [3:0]          qspi_dq_o,
+  output logic [3:0]          qspi_dq_oe_o,
+  input  logic [3:0]          qspi_dq_i,
+  // OV7670 camera, parallel side (SCCB is on the I2C bus).
+  output logic                cam_xclk_o,
+  input  logic                cam_pclk_i,
+  input  logic                cam_href_i,
+  input  logic                cam_vsync_i,
+  input  logic [7:0]          cam_d_i,
 
   input  logic        tck_i,    // JTAG test clock pad
   input  logic        tms_i,    // JTAG test mode select pad
@@ -83,6 +98,10 @@ module ibex_demo_system #(
   localparam logic [31:0] XADC_START     = soc_pkg::XADC_BASE;
   localparam logic [31:0] MOTION_START   = soc_pkg::MOTION_BASE;
   localparam logic [31:0] WDOG_START     = soc_pkg::WDOG_BASE;
+  localparam logic [31:0] QSPI_START     = soc_pkg::QSPI_BASE;
+  localparam logic [31:0] CAM_START      = soc_pkg::CAMERA_BASE;
+  localparam logic [31:0] FBUF_START     = soc_pkg::FBUF_BASE;
+  localparam logic [31:0] FBUF_MASK      = ~(soc_pkg::FBUF_SIZE-1);
   localparam logic [31:0] SIM_CTRL_START = soc_pkg::SIM_CTRL_BASE;
 
   localparam logic [31:0] DEBUG_START    = soc_pkg::DEBUG_BASE;
@@ -111,11 +130,14 @@ module ibex_demo_system #(
     Xadc,
     Motion,
     Wdog,
+    Qspi,
+    Cam,
+    Fbuf,
     SimCtrl,
     DbgDev
   } bus_device_e;
 
-  localparam int NrDevices = DBG ? 12 : 11;
+  localparam int NrDevices = DBG ? 15 : 14;
   localparam int NrHosts   = DBG ? 2 : 1;
 
   // Interrupts.
@@ -193,6 +215,12 @@ module ibex_demo_system #(
   assign cfg_device_addr_mask[Motion]  = PERIPH_MASK;
   assign cfg_device_addr_base[Wdog]    = WDOG_START;
   assign cfg_device_addr_mask[Wdog]    = PERIPH_MASK;
+  assign cfg_device_addr_base[Qspi]    = QSPI_START;
+  assign cfg_device_addr_mask[Qspi]    = PERIPH_MASK;
+  assign cfg_device_addr_base[Cam]     = CAM_START;
+  assign cfg_device_addr_mask[Cam]     = PERIPH_MASK;
+  assign cfg_device_addr_base[Fbuf]    = FBUF_START;
+  assign cfg_device_addr_mask[Fbuf]    = FBUF_MASK;
   assign cfg_device_addr_base[SimCtrl] = SIM_CTRL_START;
   assign cfg_device_addr_mask[SimCtrl] = PERIPH_MASK;
 
@@ -212,6 +240,8 @@ module ibex_demo_system #(
   assign device_err[Xadc]    = 1'b0;
   assign device_err[Motion]  = 1'b0;
   assign device_err[Wdog]    = 1'b0;
+  assign device_err[Qspi]    = 1'b0;
+  assign device_err[Cam]     = 1'b0;
   assign device_err[SimCtrl] = 1'b0;
 
   bus #(
@@ -413,6 +443,53 @@ module ibex_demo_system #(
 
     .heater_en_o(heater_en),
     .expired_o  ()
+  );
+
+  qspi_stream u_qspi (
+    .clk_i (clk_sys_i),
+    .rst_ni(rst_sys_ni),
+
+    .device_req_i   (device_req[Qspi]),
+    .device_addr_i  (device_addr[Qspi]),
+    .device_we_i    (device_we[Qspi]),
+    .device_be_i    (device_be[Qspi]),
+    .device_wdata_i (device_wdata[Qspi]),
+    .device_rvalid_o(device_rvalid[Qspi]),
+    .device_rdata_o (device_rdata[Qspi]),
+
+    .sck_o  (qspi_sck_o),
+    .cs_no  (qspi_cs_no),
+    .dq_o   (qspi_dq_o),
+    .dq_oe_o(qspi_dq_oe_o),
+    .dq_i   (qspi_dq_i)
+  );
+
+  cam_capture u_cam (
+    .clk_i (clk_sys_i),
+    .rst_ni(rst_sys_ni),
+
+    .device_req_i   (device_req[Cam]),
+    .device_addr_i  (device_addr[Cam]),
+    .device_we_i    (device_we[Cam]),
+    .device_be_i    (device_be[Cam]),
+    .device_wdata_i (device_wdata[Cam]),
+    .device_rvalid_o(device_rvalid[Cam]),
+    .device_rdata_o (device_rdata[Cam]),
+
+    .fb_req_i   (device_req[Fbuf]),
+    .fb_addr_i  (device_addr[Fbuf]),
+    .fb_we_i    (device_we[Fbuf]),
+    .fb_be_i    (device_be[Fbuf]),
+    .fb_wdata_i (device_wdata[Fbuf]),
+    .fb_rvalid_o(device_rvalid[Fbuf]),
+    .fb_rdata_o (device_rdata[Fbuf]),
+    .fb_err_o   (device_err[Fbuf]),
+
+    .xclk_o (cam_xclk_o),
+    .pclk_i (cam_pclk_i),
+    .href_i (cam_href_i),
+    .vsync_i(cam_vsync_i),
+    .d_i    (cam_d_i)
   );
 
   uart #(

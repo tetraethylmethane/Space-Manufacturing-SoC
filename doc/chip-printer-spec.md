@@ -207,8 +207,8 @@ fixed in the chip or decided.
 
 ## 8. Pin plan
 
-**Status:** in `data/pins_boolean.xdc` since 20 Nov, except the camera
-(reserved). Pins are
+**Status:** in `data/pins_boolean.xdc` since 20 Nov; the camera since
+21 Nov. Pins are
 from the board schematic (Real Digital, Boolean V2I1, sheets 5, 6, 11, 12).
 Header pin numbers are those of the 2×15 connectors: 1–4 and 10–13 on one
 row, 18–21 and 27–30 on the other, 7–9 and 22–24 the GPIO pins between them.
@@ -290,3 +290,4 @@ aborts; the hardware stop applies as is to Z.
 | 20 Nov 2026 | Items 1, 3, 4 and 8 fixed in the chip; item 5 partly. |
 | 20 Nov 2026 | Pin plan (section 8) applied to the board pin file; items 5 and 6 closed. |
 | 20 Nov 2026 | Target values chosen for mechanics, heaters and sensor limits; items 2 and 7 decided; heater watchdog added. |
+| 21 Nov 2026 | Camera pins added to the board pin file; the camera block and the QSPI weight streamer built. |

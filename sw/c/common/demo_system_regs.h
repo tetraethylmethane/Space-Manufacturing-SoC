@@ -22,6 +22,12 @@
 #define MOTION_BASE 0x10006000
 
 #define XADC_BASE 0x10007000
+
+#define CAMERA_BASE 0x10008000
+#define FBUF_BASE 0x00040000
+
+#define QSPI_BASE 0x10009000
+
 #define WDOG_BASE 0x10011000
 
 // Verilator only: character output and $finish.
