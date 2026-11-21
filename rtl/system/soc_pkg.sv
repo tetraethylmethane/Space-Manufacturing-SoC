@@ -60,6 +60,8 @@ package soc_pkg;
   localparam logic [31:0] WDOG_BASE     = 32'h1001_1000;
   localparam logic [31:0] SCRUB_BASE    = 32'h1001_2000;
   localparam logic [31:0] SEM_BASE      = 32'h1001_3000;
+  localparam logic [31:0] TGUARD_BASE   = 32'h1001_4000;  // thermal interlock
+  localparam logic [31:0] SYSWDT_BASE   = 32'h1001_5000;  // system watchdog
 
   // Debug module (RISC-V debug spec; JTAG access only)
   localparam logic [31:0] DEBUG_BASE    = 32'h1A11_0000;

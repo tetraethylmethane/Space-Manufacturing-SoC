@@ -4,8 +4,9 @@
 
 // This is the top level that connects the demo system to the virtual devices.
 module top_verilator #(
-  parameter logic [31:0] MemSize  = 128 * 1024,
-  parameter logic [31:0] MemStart = soc_pkg::IRAM_BASE
+  parameter logic [31:0] MemSize    = 128 * 1024,
+  parameter logic [31:0] MemStart   = soc_pkg::IRAM_BASE,
+  parameter int unsigned SecureIbex = 0  // 0 or 1, set by FuseSoC
 ) (input logic clk_i, rst_ni);
 
   localparam ClockFrequency = 50_000_000;
@@ -91,6 +92,7 @@ module top_verilator #(
     .ClockFrequency ( ClockFrequency      ),
     .BaudRate       ( BaudRate            ),
     .RegFile        ( ibex_pkg::RegFileFF ),
+    .SecureIbex     ( SecureIbex != 0     ),
     .MemSize        ( MemSize             ),
     .MemStart       ( MemStart            )
   ) u_ibex_demo_system (
@@ -150,4 +152,11 @@ module top_verilator #(
     .tx_o   (uart_sys_rx),
     .rx_i   (uart_sys_tx)
   );
+`ifdef FAULT_INJECT
+  fault_inject #(.SecureIbex(SecureIbex != 0)) u_fault_inject (
+    .clk_i (clk_i),
+    .rst_ni(rst_ni)
+  );
+`endif
+
 endmodule

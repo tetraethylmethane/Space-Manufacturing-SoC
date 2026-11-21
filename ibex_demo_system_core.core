@@ -25,6 +25,9 @@ filesets:
       - rtl/system/xadc_host.sv
       - rtl/system/motion.sv
       - rtl/system/watchdog.sv
+      - rtl/system/thermal_guard.sv
+      - rtl/system/sys_wdt.sv
+      - rtl/system/err_counters.sv
       - rtl/system/qspi_stream.sv
       - rtl/system/cam_capture.sv
     file_type: systemVerilogSource

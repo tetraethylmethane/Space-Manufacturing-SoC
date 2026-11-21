@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Build and run the block testbenches in dv/blocks with Verilator.
-# Usage: run_block_tests.sh [timer|pwm|spi|i2c|xadc|motion|watchdog|qspi|cam ...]   (default: all)
+# Usage: run_block_tests.sh [timer|pwm|spi|i2c|xadc|motion|watchdog|qspi|cam|tguard|syswdt|errcnt ...]   (default: all)
 # Exits non-zero if any testbench fails to build or does not print PASS.
 set -uo pipefail
 repo="$(cd "$(dirname "$0")/.." && pwd)"
@@ -17,11 +17,14 @@ declare -A srcs=(
   [watchdog]="$repo/rtl/system/watchdog.sv"
   [qspi]="$repo/rtl/system/qspi_stream.sv $repo/dv/blocks/qspi_flash_model.sv"
   [cam]="$repo/rtl/system/cam_capture.sv $repo/dv/blocks/ov7670_model.sv"
+  [tguard]="$repo/rtl/system/thermal_guard.sv"
+  [syswdt]="$repo/rtl/system/sys_wdt.sv"
+  [errcnt]="$repo/rtl/system/err_counters.sv"
   [spi]="$prim/prim_util_pkg.sv $prim/prim_count_pkg.sv $prim/prim_count.sv $prim/prim_fifo_sync_cnt.sv $prim/prim_fifo_sync.sv $repo/rtl/system/spi_host.sv $repo/rtl/system/spi_top.sv"
 )
 
 blocks=("$@")
-[ ${#blocks[@]} -eq 0 ] && blocks=(timer pwm spi i2c xadc motion watchdog qspi cam)
+[ ${#blocks[@]} -eq 0 ] && blocks=(timer pwm spi i2c xadc motion watchdog qspi cam tguard syswdt errcnt)
 
 failed=0
 for b in "${blocks[@]}"; do

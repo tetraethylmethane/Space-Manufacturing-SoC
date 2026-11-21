@@ -17,6 +17,9 @@
 // - Heater watchdog: heater PWM channels are on only while firmware kicks it.
 // - QSPI weight streamer: reads model weights from the configuration flash.
 // - Camera capture (OV7670) and its greyscale frame buffer.
+// - Thermal interlock: heaters off in hardware when a reading leaves its window.
+// - System watchdog: resets the SoC when firmware stops, or on a major alert.
+// - Error counters: alerts, bus errors and protection events.
 module ibex_demo_system #(
   parameter int                 GpiWidth       = 8,
   parameter int                 GpoWidth       = 16,
@@ -31,6 +34,18 @@ module ibex_demo_system #(
   // PWM channels that drive heaters. They are held low unless the watchdog
   // is enabled and has not expired.
   parameter logic [PwmWidth-1:0] HeaterMask    = '0,
+  // PWM channels of the bed and chamber heaters, guarded by the thermal
+  // interlock with the bed (VAUX0) and chamber (VAUX8) thermistors. The die
+  // temperature guards every channel in HeaterMask.
+  parameter logic [PwmWidth-1:0] BedHeaterMask     = '0,
+  parameter logic [PwmWidth-1:0] ChamberHeaterMask = '0,
+  // Ibex security hardening: dual-core lockstep, register file ECC, bus
+  // integrity, hardened PC and shadow CSRs (the hardened builds).
+  parameter bit                  SecureIbex    = 1'b0,
+  // Reset values of the system watchdog timeout and the interlock's stale
+  // limit, in clocks (2 s and 100 ms at 50 MHz).
+  parameter logic [31:0]        SysWdtTimeout  = 32'd100_000_000,
+  parameter logic [31:0]        TguardStale    = 32'd5_000_000,
   // RAM size and base. The FPGA builds keep the defaults (code and data share
   // the IRAM window for now); the compliance simulation (sim_riscof) uses a
   // larger RAM elsewhere because some tests exceed 128 KiB.
@@ -103,6 +118,9 @@ module ibex_demo_system #(
   localparam logic [31:0] FBUF_START     = soc_pkg::FBUF_BASE;
   localparam logic [31:0] FBUF_MASK      = ~(soc_pkg::FBUF_SIZE-1);
   localparam logic [31:0] SIM_CTRL_START = soc_pkg::SIM_CTRL_BASE;
+  localparam logic [31:0] FDIR_START     = soc_pkg::FDIR_BASE;
+  localparam logic [31:0] TGUARD_START   = soc_pkg::TGUARD_BASE;
+  localparam logic [31:0] SYSWDT_START   = soc_pkg::SYSWDT_BASE;
 
   localparam logic [31:0] DEBUG_START    = soc_pkg::DEBUG_BASE;
   localparam logic [31:0] DEBUG_MASK     = ~(soc_pkg::DEBUG_SIZE-1);
@@ -133,11 +151,14 @@ module ibex_demo_system #(
     Qspi,
     Cam,
     Fbuf,
+    Fdir,
+    Tguard,
+    SysWdt,
     SimCtrl,
     DbgDev
   } bus_device_e;
 
-  localparam int NrDevices = DBG ? 15 : 14;
+  localparam int NrDevices = DBG ? 18 : 17;
   localparam int NrHosts   = DBG ? 2 : 1;
 
   // Interrupts.
@@ -189,6 +210,10 @@ module ibex_demo_system #(
   /* verilator lint_off IMPERFECTSCH */
   logic rst_core_n;
   logic ndmreset_req;
+  // SoC reset: power-on reset or a system watchdog reset. Only the debug
+  // module, the system watchdog and the error counters stay on rst_sys_ni.
+  logic rst_soc_n, syswdt_rst_n;
+  assign rst_soc_n = rst_sys_ni & syswdt_rst_n;
   logic dm_debug_req;
 
   // Device address mapping.
@@ -221,6 +246,12 @@ module ibex_demo_system #(
   assign cfg_device_addr_mask[Cam]     = PERIPH_MASK;
   assign cfg_device_addr_base[Fbuf]    = FBUF_START;
   assign cfg_device_addr_mask[Fbuf]    = FBUF_MASK;
+  assign cfg_device_addr_base[Fdir]    = FDIR_START;
+  assign cfg_device_addr_mask[Fdir]    = PERIPH_MASK;
+  assign cfg_device_addr_base[Tguard]  = TGUARD_START;
+  assign cfg_device_addr_mask[Tguard]  = PERIPH_MASK;
+  assign cfg_device_addr_base[SysWdt]  = SYSWDT_START;
+  assign cfg_device_addr_mask[SysWdt]  = PERIPH_MASK;
   assign cfg_device_addr_base[SimCtrl] = SIM_CTRL_START;
   assign cfg_device_addr_mask[SimCtrl] = PERIPH_MASK;
 
@@ -242,6 +273,9 @@ module ibex_demo_system #(
   assign device_err[Wdog]    = 1'b0;
   assign device_err[Qspi]    = 1'b0;
   assign device_err[Cam]     = 1'b0;
+  assign device_err[Fdir]    = 1'b0;
+  assign device_err[Tguard]  = 1'b0;
+  assign device_err[SysWdt]  = 1'b0;
   assign device_err[SimCtrl] = 1'b0;
 
   bus #(
@@ -251,7 +285,7 @@ module ibex_demo_system #(
     .AddressWidth ( 32        )
   ) u_bus (
     .clk_i (clk_sys_i),
-    .rst_ni(rst_sys_ni),
+    .rst_ni(rst_soc_n),
 
     .host_req_i   (host_req     ),
     .host_gnt_o   (host_gnt     ),
@@ -284,8 +318,8 @@ module ibex_demo_system #(
 
   assign core_instr_gnt = mem_instr_req | (dbg_instr_req & ~device_req[DbgDev]);
 
-  always @(posedge clk_sys_i or negedge rst_sys_ni) begin
-    if (!rst_sys_ni) begin
+  always @(posedge clk_sys_i or negedge rst_soc_n) begin
+    if (!rst_soc_n) begin
       core_instr_rvalid  <= 1'b0;
       core_instr_sel_dbg <= 1'b0;
     end else begin
@@ -296,9 +330,28 @@ module ibex_demo_system #(
 
   assign core_instr_rdata = core_instr_sel_dbg ? dbg_device_rdata : mem_instr_rdata;
 
-  assign rst_core_n = rst_sys_ni & ~ndmreset_req;
+  assign rst_core_n = rst_soc_n & ~ndmreset_req;
+
+  // With SecureIbex the core checks integrity bits on every read. Nothing
+  // on the bus stores them yet, so they are generated here, at the core's
+  // edge; they protect the core's own path, not the memories.
+  logic [6:0] instr_rdata_intg, data_rdata_intg;
+  logic       alert_minor, alert_major_internal, alert_major_bus;
+  if (SecureIbex) begin : g_intg
+    logic [38:0] instr_cw, data_cw;
+    prim_secded_inv_39_32_enc u_instr_intg (.data_i(core_instr_rdata), .data_o(instr_cw));
+    prim_secded_inv_39_32_enc u_data_intg  (.data_i(host_rdata[CoreD]), .data_o(data_cw));
+    assign instr_rdata_intg = instr_cw[38:32];
+    assign data_rdata_intg  = data_cw[38:32];
+    logic unused_cw;
+    assign unused_cw = ^{instr_cw[31:0], data_cw[31:0]};
+  end else begin : g_no_intg
+    assign instr_rdata_intg = '0;
+    assign data_rdata_intg  = '0;
+  end
 
   ibex_top #(
+    .SecureIbex      ( SecureIbex                              ),
     .RegFile         ( RegFile                                 ),
     .MHPMCounterNum  ( 10                                      ),
     .RV32M           ( ibex_pkg::RV32MFast                     ),
@@ -324,7 +377,7 @@ module ibex_demo_system #(
     .instr_rvalid_i    (core_instr_rvalid),
     .instr_addr_o      (core_instr_addr),
     .instr_rdata_i     (core_instr_rdata),
-    .instr_rdata_intg_i('0),
+    .instr_rdata_intg_i(instr_rdata_intg),
     .instr_err_i       ('0),
 
     .data_req_o       (host_req[CoreD]),
@@ -336,7 +389,7 @@ module ibex_demo_system #(
     .data_wdata_o     (host_wdata[CoreD]),
     .data_wdata_intg_o(),
     .data_rdata_i     (host_rdata[CoreD]),
-    .data_rdata_intg_i('0),
+    .data_rdata_intg_i(data_rdata_intg),
     .data_err_i       (host_err[CoreD]),
 
     .irq_software_i(1'b0),
@@ -354,10 +407,10 @@ module ibex_demo_system #(
     .crash_dump_o       (),
     .double_fault_seen_o(),
 
-    .fetch_enable_i        ('1),
-    .alert_minor_o         (),
-    .alert_major_internal_o(),
-    .alert_major_bus_o     (),
+    .fetch_enable_i        (ibex_pkg::IbexMuBiOn),  // multi-bit when SecureIbex
+    .alert_minor_o         (alert_minor),
+    .alert_major_internal_o(alert_major_internal),
+    .alert_major_bus_o     (alert_major_bus),
     .core_sleep_o          ()
   );
 
@@ -366,7 +419,7 @@ module ibex_demo_system #(
       .MemInitFile ( SRAMInitFile )
   ) u_ram (
     .clk_i (clk_sys_i),
-    .rst_ni(rst_sys_ni),
+    .rst_ni(rst_soc_n),
 
     .a_req_i   (device_req[Ram]),
     .a_we_i    (device_we[Ram]),
@@ -390,7 +443,7 @@ module ibex_demo_system #(
     .GpoWidth ( GpoWidth )
   ) u_gpio (
     .clk_i (clk_sys_i),
-    .rst_ni(rst_sys_ni),
+    .rst_ni(rst_soc_n),
 
     .device_req_i   (device_req[Gpio]),
     .device_addr_i  (device_addr[Gpio]),
@@ -404,7 +457,10 @@ module ibex_demo_system #(
     .gp_o
   );
 
-  logic                heater_en;
+  logic                heater_en, wdog_expired;
+  logic        xadc_den, xadc_drdy;
+  logic [6:0]  xadc_daddr;
+  logic [15:0] xadc_do;
   logic [PwmWidth-1:0] pwm_raw;
 
   pwm_wrapper #(
@@ -413,7 +469,7 @@ module ibex_demo_system #(
     .BusAddrWidth ( 32         )
   ) u_pwm (
     .clk_i (clk_sys_i),
-    .rst_ni(rst_sys_ni),
+    .rst_ni(rst_soc_n),
 
     .device_req_i   (device_req[Pwm]),
     .device_addr_i  (device_addr[Pwm]),
@@ -426,12 +482,14 @@ module ibex_demo_system #(
     .pwm_o          (pwm_raw)
   );
 
-  // Heater channels pass only while the watchdog allows it.
-  assign pwm_o = pwm_raw & ~(HeaterMask & {PwmWidth{~heater_en}});
+  // Heater channels pass only while the watchdog and the thermal interlock
+  // both allow it.
+  logic [PwmWidth-1:0] tguard_allow;
+  assign pwm_o = pwm_raw & ~(HeaterMask & {PwmWidth{~heater_en}}) & tguard_allow;
 
   watchdog u_wdog (
     .clk_i (clk_sys_i),
-    .rst_ni(rst_sys_ni),
+    .rst_ni(rst_soc_n),
 
     .device_req_i   (device_req[Wdog]),
     .device_addr_i  (device_addr[Wdog]),
@@ -442,12 +500,93 @@ module ibex_demo_system #(
     .device_rdata_o (device_rdata[Wdog]),
 
     .heater_en_o(heater_en),
-    .expired_o  ()
+    .expired_o  (wdog_expired)
+  );
+
+  // The interlock listens to the XADC reads of xadc_host: the address of the
+  // read in flight, and the result when it arrives.
+  logic [6:0] xadc_raddr_q;
+  logic       tguard_trip;
+  always_ff @(posedge clk_sys_i or negedge rst_soc_n) begin
+    if (!rst_soc_n)    xadc_raddr_q <= '0;
+    else if (xadc_den) xadc_raddr_q <= xadc_daddr;
+  end
+
+  // Windows in raw 12-bit codes. Thermistor channels: anything away from the
+  // rails, until firmware sets real limits. Die: -40 to 85 C.
+  thermal_guard #(
+    .Channels    (3),
+    .PwmWidth    (PwmWidth),
+    .ChanAddr    ({7'h00, 7'h18, 7'h10}),
+    .ChanMask    ({HeaterMask, ChamberHeaterMask, BedHeaterMask}),
+    .ChanLo      ({12'd1895, 12'd64, 12'd64}),
+    .ChanHi      ({12'd2911, 12'd4031, 12'd4031}),
+    .DefaultStale(TguardStale)
+  ) u_tguard (
+    .clk_i (clk_sys_i),
+    .rst_ni(rst_soc_n),
+
+    .device_req_i   (device_req[Tguard]),
+    .device_addr_i  (device_addr[Tguard]),
+    .device_we_i    (device_we[Tguard]),
+    .device_be_i    (device_be[Tguard]),
+    .device_wdata_i (device_wdata[Tguard]),
+    .device_rvalid_o(device_rvalid[Tguard]),
+    .device_rdata_o (device_rdata[Tguard]),
+
+    .sample_valid_i(xadc_drdy),
+    .sample_addr_i (xadc_raddr_q),
+    .sample_data_i (xadc_do),
+
+    .allow_o(tguard_allow),
+    .trip_o (tguard_trip)
+  );
+
+  logic syswdt_reset;
+
+  sys_wdt #(
+    .DefaultTimeout(SysWdtTimeout)
+  ) u_syswdt (
+    .clk_i (clk_sys_i),
+    .rst_ni(rst_sys_ni),
+
+    .device_req_i   (device_req[SysWdt]),
+    .device_addr_i  (device_addr[SysWdt]),
+    .device_we_i    (device_we[SysWdt]),
+    .device_be_i    (device_be[SysWdt]),
+    .device_wdata_i (device_wdata[SysWdt]),
+    .device_rvalid_o(device_rvalid[SysWdt]),
+    .device_rdata_o (device_rdata[SysWdt]),
+
+    .fault_i(alert_major_internal | alert_major_bus),
+    .rst_no (syswdt_rst_n),
+    .reset_o(syswdt_reset)
+  );
+
+  logic core_bus_err;
+  assign core_bus_err = host_rvalid[CoreD] & host_err[CoreD];
+
+  err_counters #(
+    .Events(8)
+  ) u_errcnt (
+    .clk_i (clk_sys_i),
+    .rst_ni(rst_sys_ni),
+
+    .device_req_i   (device_req[Fdir]),
+    .device_addr_i  (device_addr[Fdir]),
+    .device_we_i    (device_we[Fdir]),
+    .device_be_i    (device_be[Fdir]),
+    .device_wdata_i (device_wdata[Fdir]),
+    .device_rvalid_o(device_rvalid[Fdir]),
+    .device_rdata_o (device_rdata[Fdir]),
+
+    .event_i({1'b0, syswdt_reset, tguard_trip, wdog_expired, core_bus_err,
+              alert_major_bus, alert_major_internal, alert_minor})
   );
 
   qspi_stream u_qspi (
     .clk_i (clk_sys_i),
-    .rst_ni(rst_sys_ni),
+    .rst_ni(rst_soc_n),
 
     .device_req_i   (device_req[Qspi]),
     .device_addr_i  (device_addr[Qspi]),
@@ -466,7 +605,7 @@ module ibex_demo_system #(
 
   cam_capture u_cam (
     .clk_i (clk_sys_i),
-    .rst_ni(rst_sys_ni),
+    .rst_ni(rst_soc_n),
 
     .device_req_i   (device_req[Cam]),
     .device_addr_i  (device_addr[Cam]),
@@ -497,7 +636,7 @@ module ibex_demo_system #(
     .BaudRate       ( BaudRate       )
   ) u_uart (
     .clk_i (clk_sys_i),
-    .rst_ni(rst_sys_ni),
+    .rst_ni(rst_soc_n),
 
     .device_req_i   (device_req[Uart]),
     .device_addr_i  (device_addr[Uart]),
@@ -518,7 +657,7 @@ module ibex_demo_system #(
     .CPHA           ( 0          )  // mode 0, the mode the block test covers
   ) u_spi (
     .clk_i (clk_sys_i),
-    .rst_ni(rst_sys_ni),
+    .rst_ni(rst_soc_n),
 
     .device_req_i   (device_req[Spi]),
     .device_addr_i  (device_addr[Spi]),
@@ -538,7 +677,7 @@ module ibex_demo_system #(
 
   i2c_host u_i2c (
     .clk_i (clk_sys_i),
-    .rst_ni(rst_sys_ni),
+    .rst_ni(rst_soc_n),
 
     .device_req_i   (device_req[I2c]),
     .device_addr_i  (device_addr[I2c]),
@@ -556,7 +695,7 @@ module ibex_demo_system #(
 
   motion u_motion (
     .clk_i (clk_sys_i),
-    .rst_ni(rst_sys_ni),
+    .rst_ni(rst_soc_n),
 
     .device_req_i   (device_req[Motion]),
     .device_addr_i  (device_addr[Motion]),
@@ -572,15 +711,11 @@ module ibex_demo_system #(
     .endstop_i(motion_endstop_i)
   );
 
-  logic        xadc_den, xadc_drdy;
-  logic [6:0]  xadc_daddr;
-  logic [15:0] xadc_do;
-
   xadc_host #(
     .AuxMask(XadcAuxMask)
   ) u_xadc (
     .clk_i (clk_sys_i),
-    .rst_ni(rst_sys_ni),
+    .rst_ni(rst_soc_n),
 
     .device_req_i   (device_req[Xadc]),
     .device_addr_i  (device_addr[Xadc]),
@@ -603,7 +738,7 @@ module ibex_demo_system #(
     assign unused_vaux = ^{xadc_vauxp_i, xadc_vauxn_i};
     xadc_model u_xadc_model (
       .clk_i  (clk_sys_i),
-      .rst_ni (rst_sys_ni),
+      .rst_ni (rst_soc_n),
       .den_i  (xadc_den),
       .daddr_i(xadc_daddr),
       .drdy_o (xadc_drdy),
@@ -623,7 +758,7 @@ module ibex_demo_system #(
       .INIT_49(XadcAuxMask)  // auxiliary channels, unipolar
     ) u_xadc_prim (
       .DCLK        (clk_sys_i),
-      .RESET       (~rst_sys_ni),
+      .RESET       (~rst_soc_n),
       .DEN         (xadc_den),
       .DWE         (1'b0),
       .DADDR       (xadc_daddr),
@@ -654,7 +789,7 @@ module ibex_demo_system #(
       .LogName ( "ibex_demo_system.log" )
     ) u_simulator_ctrl (
       .clk_i (clk_sys_i),
-      .rst_ni(rst_sys_ni),
+      .rst_ni(rst_soc_n),
 
       .req_i   (device_req[SimCtrl]),
       .we_i    (device_we[SimCtrl]),
@@ -671,7 +806,7 @@ module ibex_demo_system #(
     .AddressWidth ( 32 )
   ) u_timer (
     .clk_i (clk_sys_i),
-    .rst_ni(rst_sys_ni),
+    .rst_ni(rst_soc_n),
 
     .timer_req_i   (device_req[Timer]),
     .timer_we_i    (device_we[Timer]),

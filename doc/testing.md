@@ -26,6 +26,9 @@ Needs Verilator 5 (uses `--binary --timing`). Takes about a minute.
 | I²C | Against two target models on one bus (`i2c_target.sv`, EEPROM-like, one of them stretching the clock): reset rate 100 kHz or slower; SCL period, high and low phases; SDA setup before SCL rises and no change as SCL falls; START, repeated START and STOP seen on the wires; multi-byte write and read-back; NACK reported for an empty address and cleared by the next command; clock stretching waited out; commands while busy dropped; a device holding SCL low makes the controller give up after TIMEOUT clocks, release both lines and flag it, and the next command works; TIMEOUT 0 waits indefinitely; stretching honoured at PRESCALE 1 |
 | QSPI | Against an S25FL128S model (`qspi_flash_model.sv`) that starts with QUAD clear: on every clock, no bus contention, SCK low when CS falls, DQ0 steady while SCK is high, SCK high for exactly DIV + 1 clocks; eight wake clocks with CS high after reset; flash ID; fast and plain reads at DIV 0–3 with partial last words; a quad read before QUAD is set returns the pull-ups; write enable and write registers set QUAD; quad reads across the top of the address space; with nobody reading, the FIFO fills, SCK stops low with CS low and no byte is lost; registers and START locked while busy; ABORT; underflow; 300 random transfers |
 | Camera | Against an OV7670 model (`ov7670_model.sv`): XCLK at a quarter of the clock and off on request; every pixel of a 320 × 240 frame; both byte orders; cropping to a smaller WIDTH and HEIGHT; a short line and a short frame flagged; a camera clock unrelated to the system clock at 6.1, 10.9 and 11.9 MHz PCLK; a frame larger than the buffer flagged and its first 76,800 pixels kept; timeout with no camera clock; ABORT; frame buffer writes and reads past the end return `err` |
+| Thermal interlock | Against a reference model, on every clock: ALLOW and each channel's trip. Guarded heaters off until armed, readings recorded but never tripping while disarmed; FILTER, STALE, LO and HI locked once armed; FILTER − 1 bad samples then a good one do not trip, FILTER do; high and low sides; a trip blocks only that channel's heaters, the die channel blocks all; samples from other XADC registers ignored; a clear is refused while the reading is out of range or stale and with a wrong key; a stale channel trips while the others are sampled; 20,000 random samples, gaps and clears |
+| System watchdog | Disabled: no timeout and bad kicks ignored; a fault resets the SoC even when disabled; every reset holds the SoC for exactly 16 clocks; TIMEOUT and ENABLE locked once enabled; the timeout reset starts exactly TIMEOUT + 1 clocks after the last kick; a bad kick resets on the next clock; still enabled after its own reset; writes and faults during a reset neither start another nor stretch it; CAUSE for each reason and its clear; an instance built without fault reset ignores faults; 400 random kicks, bad kicks, faults and missed deadlines |
+| Error counters | Against a model, on every clock: each count. One count per rising edge, so a held input counts once; inputs one clock apart count separately; writes to counters and a wrong key change nothing; the key clears every count; an event in the same clock as the clear is kept; 4-bit counters saturate; 30,000 clocks of random inputs and reads |
 | Watchdog | Heaters held off at reset and while disabled, whatever is written; heater enable equals "enabled and not expired" on every clock; ENABLE and TIMEOUT locked once enabled; kicks every 100 clocks keep it armed; without kicks it expires exactly TIMEOUT + 1 clocks after the last one; a kick does not re-arm it, a wrong clear value does not, the key does; a wrong kick expires it on the next clock; the expiry count, counting once per expiry and saturating |
 
 ## 2. Peripheral test in simulation
@@ -54,9 +57,12 @@ The UART log (`~/space-am-soc-sim/run/uart0.log`) ends with
 | Motion | 200 steps at 1,000 clocks take 200,000 clocks (±1 %); coordinated moves on all four axes, with dwell, acceleration and direction change, end at the right positions; a full queue refuses the next segment; the X endstop (GPIO 15 in simulation) stops a move after the expected number of steps |
 | XADC | Readings converted by the driver match the model's 45.0 °C, 1.00 V, 1.80 V, 1.00 V and 0.25 V on VP/VN |
 | I²C | At 400 kHz: an empty address gets NACK; four bytes written to 0x50 and read back with a repeated START; the next byte still holds the model's fill pattern |
+| Thermal interlock | Heaters blocked until armed; the die reading arrives through xadc_host (45 °C from the model); windows and FILTER locked once armed; the bed and chamber channels, which are not sampled in simulation, trip as stale and refuse a clear; the die channel stays clear and its heater is allowed |
 | Watchdog | A heater channel set fully on stays off until the watchdog is enabled; enable and timeout cannot be undone; regular kicks keep it armed; it expires once kicks stop, and the heater goes off; a kick does not re-arm it, the clear key does; a wrong kick value trips it at once. The board build checks the registers only |
 | QSPI | Flash ID; 256 bytes by fast read at two clock rates match each other and the model; a quad read matches them and its time is printed (about 2,300 cycles) |
 | Camera | A 32 × 8 frame captured cleanly, every pixel matching the model's pattern |
+| Error counters | Heater watchdog expiries (2) and interlock trips counted; a load from an unmapped address and a store to the frame buffer each raise an access fault and count one bus error; no Ibex alert; a clear without the key ignored |
+| System watchdog | Runs last. It times out and resets the SoC; the program restarts and finds CAUSE = timeout, one reset, the interlock and heater watchdog reset, the error counts kept, the watchdog still enabled; then a bad kick resets it again and CAUSE = bad kick |
 
 ## 3. On the board
 
@@ -80,9 +86,12 @@ Keep clear of 5 and 6. I²C is on the other row (positions 3 and 4 from the
 bottom) and needs nothing. Then open the UART at 115,200 baud and press
 reset. Expected:
 
-- `PASS timer`, `PASS spi`, `PASS i2c`, `PASS xadc`, `PASS motion`,
-  `PASS watchdog` and `PASS qspi`, then `SKIP camera` if no camera is
-  fitted, then
+- `PASS timer`, `PASS spi`, `PASS i2c`, `PASS xadc`, `PASS motion`, a
+  `tguard: status` line, `PASS tguard`, `PASS watchdog` and `PASS qspi`, then
+  `SKIP camera` if no camera is fitted, then `PASS errcnt`; then
+  `syswdt: kicks stop, expect a reset`, the board restarts twice by itself
+  (`restarted by the system watchdog, cause 1`, then `cause 2`), and
+  `PASS syswdt`, then
   `periph_test: ALL PASS`. Motion needs no motors: it checks timing and
   positions through the registers. STEP/DIR are on PMODD if you want to see
   them on a scope.
@@ -97,11 +106,35 @@ reset. Expected:
   CR1. If CR1 bit 1 (QUAD) is set it also checks a quad read; if not, it says
   so and skips it. With an OV7670 on PMODC, the camera test configures it
   over I²C, captures 320 × 240 and prints the mean grey level.
+  The `tguard` line shows the interlock's status and raw readings: with
+  nothing on VAUX0 and VAUX8 the bed and chamber channels read near 0 and
+  trip (status bits 8 and 9), which is correct; the die channel must not.
 - `tick 1`, `tick 2`, … once a second, with LED 4 toggling on each tick.
 - Both RGB LEDs fading, in opposite directions.
 
 The PWM measurement is skipped on the board because the GPIO inputs are the
 switches there.
+
+## Fault injection
+
+`util/fault_campaign.py` flips one bit per run in the Verilator model while
+the core runs `sw/c/tests/fi_workload`, and sorts each run by what happened:
+masked, silent data corruption, alert, watchdog reset, trap, corrupted
+report, or hang. Targets are the register file, the ID-stage instruction
+register and PC, and the workload's data in RAM. The simulator is the
+`sim_fi` target, built once per configuration:
+
+```bash
+for s in 0 1; do
+  fusesoc --cores-root=. run --build-root=$HOME/space-am-soc-fi$s --target=sim_fi \
+    --tool=verilator --setup --build lowrisc:ibex:demo_system --SecureIbex=$s
+done
+python3 util/fault_campaign.py --sim $HOME/space-am-soc-fi0/sim_fi-verilator/Vtop_verilator \
+  --label C0 --runs 300 --out results/fault_injection/fi_C0.csv
+```
+
+The same seed gives the same faults, so two configurations can be compared
+fault by fault. Results and their limits are in `results/README.md`.
 
 ## Compliance
 

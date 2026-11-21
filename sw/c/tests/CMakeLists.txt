@@ -6,3 +6,14 @@ target_link_libraries(periph_test common)
 add_executable(periph_test_sim periph_test/main.c)
 target_link_libraries(periph_test_sim common)
 target_compile_definitions(periph_test_sim PRIVATE PERIPH_TEST_SIM)
+
+# Fault-injection workload (util/fault_campaign.py). It prints through the
+# simulator control block, which is far faster than the UART, so it links a
+# copy of the common library built with SIM_CTRL_OUTPUT.
+get_target_property(COMMON_SRCS common SOURCES)
+list(TRANSFORM COMMON_SRCS PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/../common/")
+add_library(common_simout OBJECT ${COMMON_SRCS})
+target_compile_definitions(common_simout PRIVATE SIM_CTRL_OUTPUT)
+target_include_directories(common_simout INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/../common")
+add_executable(fi_workload fi_workload/main.c)
+target_link_libraries(fi_workload common_simout)

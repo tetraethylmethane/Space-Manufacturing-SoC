@@ -28,7 +28,10 @@
 
 #define QSPI_BASE 0x10009000
 
+#define FDIR_BASE 0x10010000
 #define WDOG_BASE 0x10011000
+#define TGUARD_BASE 0x10014000
+#define SYSWDT_BASE 0x10015000
 
 // Verilator only: character output and $finish.
 #define SIM_CTRL_BASE 0x1000F000

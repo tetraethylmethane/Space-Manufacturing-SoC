@@ -220,7 +220,33 @@ frame buffer at `0x0004_0000`. Both block tests were run against deliberately
 broken versions of their block: the QSPI test caught all seven, the camera
 test six of eight; the two it missed cannot show in simulation (a write past
 the end of the RAM array, and a sampling point that only matters above the
-supported PCLK).
+supported PCLK). The board build with both: 9,856 LUTs, 51 of 75 BRAM tiles
+(the frame buffer is 19), timing met with 1.2 ns to spare.
+
+**Status (21 Nov 2026, WP2):** three more protection blocks, in the style of
+the heater watchdog (off or safe until firmware arms them, locked once armed,
+cleared only with the key):
+
+- a **thermal interlock** (`rtl/system/thermal_guard.sv`, `0x1001_4000`) that
+  turns the bed and chamber heaters off when their thermistor reading leaves
+  its window or stops arriving, and every heater when the die is outside −40
+  to 85 °C, using the samples xadc_host already reads;
+- a **system watchdog** (`rtl/system/sys_wdt.sv`, `0x1001_5000`) that resets
+  the SoC, except itself and the error counters, when firmware stops kicking
+  it, on a bad kick, or at once on an Ibex major alert;
+- **error counters** (`rtl/system/err_counters.sv`, `0x1001_0000`) for the
+  Ibex alerts, bus errors and the protection events; they survive the
+  system watchdog's reset.
+
+Each block test caught every deliberately broken version tried (9, 8 and 5).
+The system test runs the system watchdog through two real resets.
+`SecureIbex` is now a build parameter; with it on, the core needs integrity
+bits on its read data, which the SoC generates at the core's edge for now.
+The hardened core costs 53 % more LUTs and misses 50 MHz by 2.3 ns; in a
+fault-injection campaign it removed every silent corruption of core state
+(124 of 900 faults in the baseline, 0 of 900), while RAM faults stay as bad
+as before (43 % silent). The numbers, and what they do not cover, are in
+`results/README.md`.
 
 | Order | Module | Drives | Difficulty |
 |---|---|---|---|

@@ -1,5 +1,7 @@
-// Peripheral test: timer, PWM, SPI, I2C, XADC, motion, watchdog, the QSPI
-// streamer and camera capture, run on the whole system.
+// Peripheral test: timer, PWM, SPI, I2C, XADC, motion, the thermal
+// interlock, heater watchdog, QSPI streamer, camera capture, error counters
+// and system watchdog, run on the whole system. The system watchdog test ends
+// in two SoC resets, after which the program continues from main.
 //
 // Prints "PASS <block>" or "FAIL <block>: <reason>" per block over the UART,
 // then "periph_test: ALL PASS" or "periph_test: FAILED".
@@ -26,6 +28,7 @@
 #include "dev_access.h"
 #include "i2c.h"
 #include "motion.h"
+#include "protect.h"
 #include "pwm.h"
 #include "qspi.h"
 #include "spi.h"
@@ -610,27 +613,239 @@ static void test_camera(void) {
   if (failures == before) pass("camera");
 }
 
+// ---------------------------------------------------- thermal interlock ---
+
+// Runs before the watchdog test, which needs heater channel 11 let through.
+// The die channel guards every heater; in simulation the XADC model reads
+// 45 C, inside the default window. The bed and chamber inputs are not sampled
+// in simulation (no aux channels), so with a short STALE they trip as stale,
+// which exercises a real trip through the SoC. On the board they read
+// whatever is on VAUX0 and VAUX8: with nothing fitted, near 0 V, which trips
+// them low; their state is printed but not checked.
+#define TGUARD_TEST_STALE 2000
+#ifdef PERIPH_TEST_SIM
+#define TG_HEATER (1u << 11)  // the heater channel looped back to GPIO input 8
+#else
+#define TG_HEATER (1u << 12)  // hot end, guarded only by the die channel
+#endif
+
+static void test_tguard(void) {
+  int before = failures;
+  uint32_t st = tguard_status(TGUARD_BASE);
+  if (st != 0) fail("tguard", "status after reset", st, 0);
+  if (DEV_READ(TGUARD_BASE + TGUARD_ALLOW) & TG_HEATER) fail("tguard", "heater allowed before arming", 1, 0);
+
+  // The die reading arrives through the XADC reads of xadc_host.
+  wait_cycles(5000);
+  uint32_t die = DEV_READ(TGUARD_BASE + TGUARD_LAST(TGUARD_DIE));
+#ifdef PERIPH_TEST_SIM
+  if (die != 2586) fail("tguard", "die reading (45 C)", die, 2586);
+  DEV_WRITE(TGUARD_BASE + TGUARD_STALE, TGUARD_TEST_STALE);
+#else
+  if (die < 2170 || die > 2911) fail("tguard", "die reading 0-85 C", die, 2586);
+#endif
+  tguard_arm(TGUARD_BASE);
+  DEV_WRITE(TGUARD_BASE + TGUARD_LO(TGUARD_DIE), 0);
+  DEV_WRITE(TGUARD_BASE + TGUARD_FILTER, 9);
+  if (DEV_READ(TGUARD_BASE + TGUARD_LO(TGUARD_DIE)) != 1895) {
+    fail("tguard", "window changed once armed", DEV_READ(TGUARD_BASE + TGUARD_LO(TGUARD_DIE)), 1895);
+  }
+  if (DEV_READ(TGUARD_BASE + TGUARD_FILTER) != 3) {
+    fail("tguard", "filter changed once armed", DEV_READ(TGUARD_BASE + TGUARD_FILTER), 3);
+  }
+  wait_cycles(4 * TGUARD_TEST_STALE);
+  st = tguard_status(TGUARD_BASE);
+  if (!(st & TGUARD_STATUS_ARMED)) fail("tguard", "not armed", st, TGUARD_STATUS_ARMED);
+  if (st & TGUARD_STATUS_TRIP(TGUARD_DIE)) fail("tguard", "die channel tripped", st, 0);
+#ifdef PERIPH_TEST_SIM
+  uint32_t want = TGUARD_STATUS_ARMED | TGUARD_STATUS_TRIPPED | TGUARD_STATUS_TRIP(0) |
+                  TGUARD_STATUS_TRIP(1) | TGUARD_STATUS_STALE(0) | TGUARD_STATUS_STALE(1);
+  if (st != want) fail("tguard", "bed and chamber stale", st, want);
+  tguard_clear(TGUARD_BASE);
+  if (tguard_status(TGUARD_BASE) != want) fail("tguard", "stale trips cleared", tguard_status(TGUARD_BASE), want);
+#else
+  puts("tguard: status 0x");
+  puthex(st);
+  puts(", bed ");
+  putdec(DEV_READ(TGUARD_BASE + TGUARD_LAST(TGUARD_BED)));
+  puts(", chamber ");
+  putdec(DEV_READ(TGUARD_BASE + TGUARD_LAST(TGUARD_CHAMBER)));
+  puts(", die ");
+  putdec(die);
+  putchar('\n');
+#endif
+  if (DEV_READ(TGUARD_BASE + TGUARD_TRIPS) == 0) {
+#ifdef PERIPH_TEST_SIM
+    fail("tguard", "trip count", 0, 1);
+#endif
+  }
+  // Armed, die in range: the die-only heater waits only on the heater watchdog now.
+  if (!(DEV_READ(TGUARD_BASE + TGUARD_ALLOW) & TG_HEATER)) fail("tguard", "heater blocked once armed", 0, 1);
+  if (failures == before) pass("tguard");
+}
+
+// ------------------------------------------------------- error counters ---
+
+// The heater watchdog test leaves two expiries; the interlock test at least
+// one trip. A load from an unmapped address and a store to the read-only
+// frame buffer each get an error response, which the core takes as an access
+// fault; the handler below steps over the faulting instruction.
+static volatile uint32_t bus_faults, bus_fault_cause;
+
+void simple_exc_handler(void);  // demo_system.c, the default handler
+
+void bus_fault_handler(void) __attribute__((interrupt));
+
+void bus_fault_handler(void) {
+  uint32_t mepc = get_mepc();
+  bus_faults++;
+  bus_fault_cause = get_mcause();
+  asm volatile("csrw mepc, %0" : : "r"(mepc + 4));
+}
+
+static uint32_t load_word(uint32_t a) {
+  uint32_t v;
+  asm volatile(".option push\n.option norvc\nlw %0, 0(%1)\n.option pop" : "=r"(v) : "r"(a) : "memory");
+  return v;
+}
+
+static void store_word(uint32_t a, uint32_t v) {
+  asm volatile(".option push\n.option norvc\nsw %0, 0(%1)\n.option pop" : : "r"(v), "r"(a) : "memory");
+}
+
+static void test_errcnt(void) {
+  int before = failures;
+  for (int n = ERRCNT_ALERT_MINOR; n <= ERRCNT_BUS_ERROR; n++) {
+    if (errcnt_read(FDIR_BASE, n) != 0) fail("errcnt", "alert or bus error before the test", errcnt_read(FDIR_BASE, n), 0);
+  }
+  if (errcnt_read(FDIR_BASE, ERRCNT_WDOG_EXPIRY) != 2) {
+    fail("errcnt", "heater watchdog expiries", errcnt_read(FDIR_BASE, ERRCNT_WDOG_EXPIRY), 2);
+  }
+  uint32_t trips = errcnt_read(FDIR_BASE, ERRCNT_TGUARD_TRIP);
+  if (trips > DEV_READ(TGUARD_BASE + TGUARD_TRIPS)) fail("errcnt", "more trips than the interlock", trips, 1);
+#ifdef PERIPH_TEST_SIM
+  if (trips == 0) fail("errcnt", "interlock trips", trips, 1);
+#endif
+
+  install_exception_handler(0, &bus_fault_handler);
+  (void)load_word(0x20000000);
+  if (bus_faults != 1 || bus_fault_cause != 5) fail("errcnt", "load access fault", bus_fault_cause, 5);
+  store_word(FBUF_BASE, 0);
+  if (bus_faults != 2 || bus_fault_cause != 7) fail("errcnt", "store access fault", bus_fault_cause, 7);
+  install_exception_handler(0, &simple_exc_handler);
+  if (errcnt_read(FDIR_BASE, ERRCNT_BUS_ERROR) != 2) {
+    fail("errcnt", "bus errors counted", errcnt_read(FDIR_BASE, ERRCNT_BUS_ERROR), 2);
+  }
+  if (DEV_READ(FDIR_BASE + ERRCNT_SEEN) & ((1 << ERRCNT_ALERT_MINOR) | (1 << ERRCNT_ALERT_MAJOR) | (1 << ERRCNT_ALERT_BUS))) {
+    fail("errcnt", "Ibex alert seen", DEV_READ(FDIR_BASE + ERRCNT_SEEN), 0);
+  }
+  DEV_WRITE(FDIR_BASE + ERRCNT_CLEAR, 0x1234);
+  if (errcnt_read(FDIR_BASE, ERRCNT_BUS_ERROR) != 2) fail("errcnt", "cleared without the key", 0, 2);
+  if (failures == before) pass("errcnt");
+}
+
+// ------------------------------------------------------ system watchdog ---
+
+// The last test, run only when everything before it passed, because it ends
+// in a reset. Stage 1 lets the watchdog time out; the restarted program sees
+// CAUSE = timeout, checks that the reset reached the SoC but not the error
+// counters, and writes a bad kick. Stage 2 sees CAUSE = bad kick and ends the
+// test. The program restarts from main each time, without its .data being
+// reloaded, so it keeps no state in initialised variables.
+#define SYSWDT_TEST_TIMEOUT 200000
+
+static void uart_drain(void) {
+  for (int i = 0; i < 6; i++) {
+    syswdt_kick(SYSWDT_BASE);
+    wait_cycles(100000);
+  }
+}
+
+static void test_syswdt_start(void) {
+  if (DEV_READ(SYSWDT_BASE + SYSWDT_CTRL) != 0) fail("syswdt", "enabled at power-on", 1, 0);
+  if (DEV_READ(SYSWDT_BASE + SYSWDT_RESETS) != 0) fail("syswdt", "resets at power-on", 1, 0);
+  if (failures) return;
+  syswdt_start(SYSWDT_BASE, SYSWDT_TEST_TIMEOUT);
+  DEV_WRITE(SYSWDT_BASE + SYSWDT_TIMEOUT, 5);
+  if (DEV_READ(SYSWDT_BASE + SYSWDT_TIMEOUT) != SYSWDT_TEST_TIMEOUT) {
+    fail("syswdt", "timeout changed once enabled", DEV_READ(SYSWDT_BASE + SYSWDT_TIMEOUT), SYSWDT_TEST_TIMEOUT);
+    return;
+  }
+  puts("syswdt: kicks stop, expect a reset\n");
+  uart_drain();
+  while (1) {
+  }
+}
+
+// Returns true when the test is over (passed or failed).
+static bool test_syswdt_restarted(uint32_t cause) {
+  syswdt_kick(SYSWDT_BASE);
+  puts("periph_test: restarted by the system watchdog, cause ");
+  putdec(cause);
+  putchar('\n');
+  uint32_t resets = DEV_READ(SYSWDT_BASE + SYSWDT_RESETS);
+  if (DEV_READ(SYSWDT_BASE + SYSWDT_CTRL) != 1) fail("syswdt", "disabled by its own reset", 0, 1);
+  if (errcnt_read(FDIR_BASE, ERRCNT_SYSWDT_RESET) != resets) {
+    fail("syswdt", "error counter of resets", errcnt_read(FDIR_BASE, ERRCNT_SYSWDT_RESET), resets);
+  }
+  if (cause == SYSWDT_CAUSE_TIMEOUT) {
+    if (resets != 1) fail("syswdt", "reset count after the timeout", resets, 1);
+    // The SoC was reset, the error counters were not.
+    if (DEV_READ(TGUARD_BASE + TGUARD_CTRL) != 0) fail("syswdt", "interlock still armed", 1, 0);
+    if (wdog_status(WDOG_BASE) != 0) fail("syswdt", "heater watchdog not reset", wdog_status(WDOG_BASE), 0);
+    if (errcnt_read(FDIR_BASE, ERRCNT_WDOG_EXPIRY) != 2) {
+      fail("syswdt", "error counts lost", errcnt_read(FDIR_BASE, ERRCNT_WDOG_EXPIRY), 2);
+    }
+    if (errcnt_read(FDIR_BASE, ERRCNT_BUS_ERROR) != 2) {
+      fail("syswdt", "error counts lost", errcnt_read(FDIR_BASE, ERRCNT_BUS_ERROR), 2);
+    }
+    syswdt_clear_cause(SYSWDT_BASE);
+    if (syswdt_cause(SYSWDT_BASE) != 0) fail("syswdt", "cause not cleared", syswdt_cause(SYSWDT_BASE), 0);
+    if (failures) return true;
+    puts("syswdt: bad kick, expect a reset\n");
+    uart_drain();
+    DEV_WRITE(SYSWDT_BASE + SYSWDT_KICK, 0x12345678);
+    while (1) {
+    }
+  }
+  if (cause != SYSWDT_CAUSE_BAD_KICK) {
+    fail("syswdt", "reset cause", cause, SYSWDT_CAUSE_BAD_KICK);
+  } else if (resets != 2) {
+    fail("syswdt", "reset count after the bad kick", resets, 2);
+  }
+  if (!failures) pass("syswdt");
+  return true;
+}
+
 // ----------------------------------------------------------------- main ---
 
 int main(void) {
-  puts("periph_test: start\n");
-  test_timer();
+  uint32_t cause = syswdt_cause(SYSWDT_BASE);
+  if (cause != SYSWDT_CAUSE_NONE) {
+    test_syswdt_restarted(cause);
+  } else {
+    puts("periph_test: start\n");
+    test_timer();
 #ifdef PERIPH_TEST_SIM
-  test_pwm();
+    test_pwm();
 #endif
-  test_spi();
-  test_i2c();
-  test_xadc();
-  test_motion();
-  test_watchdog();
-  test_qspi();
-  test_camera();
+    test_spi();
+    test_i2c();
+    test_xadc();
+    test_motion();
+    test_tguard();
+    test_watchdog();
+    test_qspi();
+    test_camera();
+    test_errcnt();
+    if (!failures) test_syswdt_start();  // does not return unless it fails
+  }
   puts(failures ? "periph_test: FAILED\n" : "periph_test: ALL PASS\n");
 
 #ifdef PERIPH_TEST_SIM
   // The UART has no TX-empty flag: wait long enough to drain a full 128-byte
   // FIFO (10 bits x 434 cycles per byte) before stopping the simulator.
-  wait_cycles(600000);
+  uart_drain();  // kicks the system watchdog while it waits
   sim_halt();
 #else
   // Board: visible checks that keep running.
@@ -654,6 +869,7 @@ int main(void) {
     for (int i = 0; i < 6; i++) {
       set_pwm(PWM_FROM_ADDR_AND_INDEX(PWM_BASE, i), 255, (i & 1) ? 255 - level : level);
     }
+    syswdt_kick(SYSWDT_BASE);  // enabled by the system watchdog test
     level += step;
     if (level == 0 || level == 255) step = -step;
     wait_cycles(100000);

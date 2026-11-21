@@ -73,10 +73,12 @@ Every window is a power of two and aligned to its size. A device is selected by
 | `0x1000_8000` | 4 KiB | Camera capture control | Populated |
 | `0x1000_9000` | 4 KiB | QSPI weight streamer | Populated |
 | `0x1000_F000` | 4 KiB | Simulation control (Verilator only) | Populated |
-| `0x1001_0000` | 4 KiB | Error counters / FDIR (WP2) | Reserved |
+| `0x1001_0000` | 4 KiB | Error counters / FDIR (WP2) | Populated |
 | `0x1001_1000` | 4 KiB | Heater watchdog (WP2) | Populated |
 | `0x1001_2000` | 4 KiB | Scrubber control (WP2) | Reserved |
 | `0x1001_3000` | 4 KiB | SEM IP interface (WP2) | Reserved |
+| `0x1001_4000` | 4 KiB | Thermal interlock (WP2) | Populated |
+| `0x1001_5000` | 4 KiB | System watchdog (WP2) | Populated |
 | `0x1A11_0000` | 64 KiB | Debug module (JTAG) | Populated |
 
 Everything else is unmapped and faults.
@@ -137,6 +139,32 @@ Notes:
   +0x14 (saturating 16-bit). The PWM channels marked in `HeaterMask` (12–15 on
   the Boolean Board) are held low unless the watchdog is armed, so a program
   that never enables it cannot switch a heater on.
+- **Thermal interlock registers:** CTRL +0x00 (bit 0 ARM; cannot be cleared
+  until reset), STATUS +0x04 (bit 0 armed, bit 1 tripped, bits 10:8 trip per
+  channel, bits 18:16 stale per channel; write the key to clear the trips of
+  channels back inside their window), TRIPS +0x08, ALLOW +0x0C (PWM channels
+  it lets through), FILTER +0x10 (samples in a row to trip; reset 3), STALE
+  +0x14 (clocks without a sample; reset 5,000,000 = 100 ms), LO and HI per
+  channel at +0x20 + 8n and +0x24 + 8n (12-bit codes), LAST per channel at
+  +0x60 + 4n. FILTER, STALE, LO and HI are locked once armed. Channel 0 is the
+  bed thermistor (VAUX0, guards PWM 13), 1 the chamber thermistor (VAUX8, PWM
+  14), 2 the die temperature (every heater channel). A guarded channel is off
+  until the interlock is armed, as with the heater watchdog. It reads the
+  samples xadc_host already takes, so it adds no bus traffic.
+- **System watchdog registers:** CTRL +0x00 (bit 0 ENABLE; cannot be cleared
+  until power-on reset), TIMEOUT +0x04 (reset 100,000,000 = 2 s; locked once
+  enabled), KICK +0x08 (the key restarts the count; any other value resets the
+  SoC), CAUSE +0x0C (last reset: 0 none, 1 timeout, 2 bad kick, 3 fault;
+  write the key to clear), COUNT +0x10, RESETS +0x14. A reset holds the core
+  and every block except this one, the error counters and the debug module
+  for 16 clocks. An Ibex major alert resets the SoC whether or not it is
+  enabled. It stays enabled through its own resets.
+- **Error counters registers:** COUNT *n* at +0x00 + 4*n* for events 0–7
+  (0 Ibex minor alert, 1 Ibex major alert, 2 Ibex bus alert, 3 bus error
+  response to the core, 4 heater watchdog expiry, 5 thermal interlock trip,
+  6 system watchdog reset, 7 spare), LEVEL +0x40, SEEN +0x44 (events since the
+  last clear), CLEAR +0x48 (write the key). Counts saturate at 2³² − 1 and
+  survive a system watchdog reset. An input that stays high counts once.
 - **QSPI streamer registers:** CTRL +0x00 (write bit 0 START, bit 1 ABORT;
   read bit 0 BUSY), CMD +0x04 (opcode in bits 7:0, bit 8 send a 24-bit
   address, bit 9 quad data, dummy clocks in 15:12, bytes from TXDATA in
@@ -175,5 +203,6 @@ Notes:
 | 13 Nov 2026 | Step/dir motion populated at its reserved address. | The printer's four axes. |
 | 20 Nov 2026 | Heater watchdog populated at its reserved address. | A crash or a hang must not leave a heater on. |
 | 21 Nov 2026 | QSPI weight streamer, camera capture and frame buffer populated at their reserved addresses. | Model weights from flash and the layer image. |
+| 21 Nov 2026 | Error counters populated at their reserved address. Thermal interlock added at `0x1001_4000` and system watchdog at `0x1001_5000`, in unused space after the WP2 block; nothing moves. | Hardware protection that does not depend on firmware, and the event counts the fault-injection campaign reads. |
 | 1 Nov 2026 | XADC interface populated at its reserved address. | On-chip temperature and supply readings, needed for the power and thermal measurements. |
 | 1 Nov 2026 | I²C master populated at its reserved address. SPI instance set to mode 0 (it was built as mode 1). | First sensor bus. The SPI block test and its timing fix cover mode 0, but the system used mode 1. |

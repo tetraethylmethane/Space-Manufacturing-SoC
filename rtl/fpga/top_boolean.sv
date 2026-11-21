@@ -45,6 +45,9 @@ module top_boolean (
   localparam logic [15:0] AuxMask = 16'h0307;  // must match the AIN mapping below
 
   parameter SRAMInitFile = "";
+  // Ibex hardening (lockstep, register file ECC, bus integrity); 0 for the
+  // baseline build. Set with fusesoc --SecureIbex=1.
+  parameter bit SecureIbex = 1'b0;
 
   logic clk_sys, rst_sys_n;
   logic i2c_scl_oe, i2c_sda_oe;
@@ -65,6 +68,9 @@ module top_boolean (
     .PwmWidth(16),
     .XadcAuxMask(AuxMask),
     .HeaterMask(16'hF000),          // channels 12-15, gated by the watchdog
+    .BedHeaterMask(16'h2000),       // channel 13, guarded by the VAUX0 thermistor
+    .ChamberHeaterMask(16'h4000),   // channel 14, guarded by the VAUX8 thermistor
+    .SecureIbex(SecureIbex),
     .SRAMInitFile(SRAMInitFile)
   ) u_ibex_demo_system (
     //input

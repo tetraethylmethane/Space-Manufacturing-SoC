@@ -156,6 +156,8 @@ software fault cannot remove it.
 |---|---|---|
 | Heater over-temperature | Bimetallic cutout in series with the heater supply; emergency stop | Cut the heater above the maximum temperature (2.2); thermal-runaway check: temperature not rising while heating, or falling while holding |
 | Heater stuck on after a crash | Heater watchdog (`0x1001_1000`): heater channels are on only while it is armed and kicked; it cannot be disabled once enabled, and a wrong kick value trips it | Kick from the control loop, not from an interrupt, so a stuck loop stops the kicks; timeout 1 s |
+| Bed or chamber over-temperature, open or shorted thermistor | Thermal interlock (`0x1001_4000`): bed and chamber heaters are off while their thermistor reading is outside its window or stale, and every heater while the die is outside −40 to 85 °C; windows locked once armed | Set the windows from the thermistor circuit before arming (checklist S7) |
+| Firmware hung or corrupted | System watchdog (`0x1001_5000`): resets the SoC if not kicked for 2 s, on a bad kick, and on an Ibex major alert; the reset turns every heater and motor off | Kick from the main loop; at start-up read CAUSE and report it (`F` record) |
 | Axis driven into its end | Endstop stops the channel and empties its queue | Soft limits from the build volume |
 | Motion while unsafe | `CTRL.ABORT` stops every channel at once | `M112`, and any heater fault, abort motion |
 | Repeated failed recovery | — | Bounded retries per layer, then pause the print (3 retries) |
@@ -172,7 +174,7 @@ time in milliseconds since reset, so logs from different runs line up.
 | `P` | A, B, Z, E positions in steps | on each move end |
 | `L` | layer number, classifier class, confidence, classical-check verdict, action | once per layer |
 | `F` | fault code, detail | when it happens |
-| `E` | error-counter values (WP2), watchdog expiries | 1 Hz |
+| `E` | the eight error counters (`0x1001_0000`), then the system watchdog's RESETS and CAUSE | 1 Hz |
 
 Example: `T,123450,215.5,90.0,60.2,41`
 
@@ -291,3 +293,4 @@ aborts; the hardware stop applies as is to Z.
 | 20 Nov 2026 | Pin plan (section 8) applied to the board pin file; items 5 and 6 closed. |
 | 20 Nov 2026 | Target values chosen for mechanics, heaters and sensor limits; items 2 and 7 decided; heater watchdog added. |
 | 21 Nov 2026 | Camera pins added to the board pin file; the camera block and the QSPI weight streamer built. |
+| 21 Nov 2026 | Thermal interlock, system watchdog and error counters added to the safety envelope. Values to confirm on the machine listed in [printer-checklist.md](printer-checklist.md). |
