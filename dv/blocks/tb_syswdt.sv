@@ -8,7 +8,7 @@ module tb_syswdt;
   logic [31:0] addr = '0, wdata = '0;
   logic        rvalid, err;
   logic [31:0] rdata;
-  logic        fault = 1'b0, soc_rst_n, reset_p, soc_rst2_n;
+  logic        fault = 1'b0, pause = 1'b0, soc_rst_n, reset_p, soc_rst2_n;
 
   assign err = 1'b0;
 
@@ -26,14 +26,14 @@ module tb_syswdt;
     .clk_i(clk), .rst_ni(rst_n),
     .device_req_i(req), .device_addr_i(addr), .device_we_i(we), .device_be_i(be),
     .device_wdata_i(wdata), .device_rvalid_o(rvalid), .device_rdata_o(rdata),
-    .fault_i(fault), .rst_no(soc_rst_n), .reset_o(reset_p)
+    .fault_i(fault), .pause_i(pause), .rst_no(soc_rst_n), .reset_o(reset_p)
   );
 
   sys_wdt #(.DefaultTimeout(Default), .FaultReset(1'b0)) dut2 (
     .clk_i(clk), .rst_ni(rst_n),
     .device_req_i(req), .device_addr_i(addr), .device_we_i(we), .device_be_i(be),
     .device_wdata_i(wdata), .device_rvalid_o(), .device_rdata_o(),
-    .fault_i(fault), .rst_no(soc_rst2_n), .reset_o()
+    .fault_i(fault), .pause_i(pause), .rst_no(soc_rst2_n), .reset_o()
   );
 
   // Clock counter, the clock of each reset start, and the length of each
@@ -130,6 +130,18 @@ module tb_syswdt;
     expect_reg(Ctrl, 1, "still enabled after its own reset");
     r = 0; bus_read(Count, r);
     check(r <= 150 && r > 140, $sformatf("COUNT reloaded after the reset (%0d)", r));
+
+    // PAUSE holds the count: no reset however long it lasts, and the full
+    // TIMEOUT is left when it ends.
+    bus_write(Kick, Key);
+    k = fires;
+    @(negedge clk); pause = 1'b1;
+    idle(1000);
+    check(fires == k, "reset while paused");
+    bus_read(Count, r);
+    check(r == 150, $sformatf("COUNT %0d while paused", r));
+    pause = 1'b0;
+    bus_write(Kick, Key);
 
     // A bad kick resets at once.
     f0 = cyc;

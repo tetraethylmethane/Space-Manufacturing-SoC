@@ -8,11 +8,14 @@
 //   +fi_index=I   register number (1-31) or RAM word index
 //   +fi_bit=B     bit to flip (0-31)
 //
-// The flip is a write into the target flop at a clock edge, as a
-// particle strike between two edges would leave it. It prints one line, so
-// the campaign log shows what was hit.
+// The flip lands on the falling clock edge, between two rising edges, as a
+// particle strike would: the flop keeps the wrong value until it next loads.
+// Flipping on the rising edge instead races the target's own update, and
+// whichever block Verilator runs last wins, so a flip can vanish if the flop
+// loads on that edge; the outcome then depends on the build. It prints one
+// line, so the campaign log shows what was hit.
 module fault_inject #(
-  parameter bit SecureIbex = 1'b0
+  parameter int unsigned HardenConfig = 0
 ) (
   input logic clk_i,
   input logic rst_ni
@@ -39,10 +42,10 @@ module fault_inject #(
   logic [4:0] bit_sel;
   assign bit_sel = fi_bit[4:0];
 
-  // The register file is 39 bits wide with SecureIbex; only data bits 0-31 are hit.
+  // The register file is 39 bits wide with ECC; only data bits 0-31 are hit.
   /* verilator lint_off WIDTH */
   for (genvar i = 1; i < 32; i++) begin : g_rf
-    always @(posedge clk_i) begin
+    always @(negedge clk_i) begin
       if (fire && fi_target == 1 && fi_index == i) begin
         top_verilator.u_ibex_demo_system.u_top.gen_regfile_ff.register_file_i.g_rf_flops[i].rf_reg_q[bit_sel] <=
           ~top_verilator.u_ibex_demo_system.u_top.gen_regfile_ff.register_file_i.g_rf_flops[i].rf_reg_q[bit_sel];
@@ -50,7 +53,7 @@ module fault_inject #(
     end
   end
 
-  always @(posedge clk_i) begin
+  always @(negedge clk_i) begin
     if (fire) begin
       $display("FI: flip target %0d index %0d bit %0d at cycle %0d", fi_target, fi_index, fi_bit, cyc);
       case (fi_target)
@@ -89,7 +92,8 @@ module fault_inject #(
   // The cycle count at the end of the run, for picking injection times.
   final $display("FI: cycles %0d", cyc);
 
-  logic unused_secure;
-  assign unused_secure = SecureIbex;
+  if (HardenConfig > 4) begin : g_bad_config
+    $error("HardenConfig must be 0-4");
+  end
 
 endmodule

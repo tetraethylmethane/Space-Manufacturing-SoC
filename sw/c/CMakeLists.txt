@@ -14,6 +14,11 @@ endif()
 option(SIM_CTRL_OUTPUT
        "Send string output to simulator control rather than UART")
 
+set(SYSCLK_FREQ "" CACHE STRING "System clock in Hz (default 50000000)")
+if(NOT SYSCLK_FREQ STREQUAL "")
+  add_compile_definitions(SYSCLK_FREQ=${SYSCLK_FREQ})
+endif()
+
 if(SIM_CTRL_OUTPUT)
   add_compile_definitions(SIM_CTRL_OUTPUT)
 endif()

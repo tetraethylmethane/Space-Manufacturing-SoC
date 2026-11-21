@@ -21,6 +21,8 @@
 //                  w   write Key to set it back to 0
 //   +0x10 COUNT    r   clocks left before the reset
 //   +0x14 RESETS   r   [15:0] resets made since power-on, saturating
+// While pause_i is high (the image loader holds the core in reset) the count
+// stays at TIMEOUT.
 // Other offsets read as 0 and ignore writes.
 module sys_wdt #(
   parameter logic [31:0] Key            = 32'h5AFE_C0DE,
@@ -43,6 +45,7 @@ module sys_wdt #(
   output logic [DataWidth-1:0] device_rdata_o,
 
   input  logic fault_i,
+  input  logic pause_i,     // hold the count (the image loader has the core)
   output logic rst_no,      // SoC reset, low for ResetClocks clocks
   output logic reset_o      // pulses when a reset starts
 );
@@ -107,7 +110,7 @@ module sys_wdt #(
         if (!enable_q && wr && reg_addr == CtrlReg && device_wdata_i[0]) begin
           enable_q <= 1'b1;
           count_q  <= timeout_q;
-        end else if (kick_ok || !enable_q) begin
+        end else if (kick_ok || !enable_q || pause_i) begin
           count_q <= timeout_q;
         end else if (count_q != '0) begin
           count_q <= count_q - 32'd1;

@@ -6,8 +6,8 @@ set -euo pipefail
 export PATH="$HOME/tools/rv32/bin:$HOME/.local/bin:$PATH"
 cd "$(dirname "$0")/.."
 cmake -S sw/c -B sw/c/build -DCMAKE_BUILD_TYPE=Release >/dev/null
-cmake --build sw/c/build --target demo periph_test periph_test_sim fi_workload -j"$(nproc)"
-for elf in sw/c/build/demo/hello_world/demo sw/c/build/tests/periph_test; do
+cmake --build sw/c/build --target demo periph_test periph_test_sim fi_workload reload_test sem_campaign -j"$(nproc)"
+for elf in sw/c/build/demo/hello_world/demo sw/c/build/tests/periph_test sw/c/build/tests/sem_campaign; do
   riscv32-unknown-elf-objcopy -O binary "$elf" "$elf.bin"
   python3 util/bin2vmem.py "$elf.bin" "$elf.vmem"
   riscv32-unknown-elf-size "$elf"

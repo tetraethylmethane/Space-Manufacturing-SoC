@@ -12,7 +12,10 @@
 //   0 Ibex minor alert            4 heater watchdog expiry
 //   1 Ibex major alert (internal) 5 thermal interlock trip
 //   2 Ibex major alert (bus)      6 system watchdog reset
-//   3 bus error response          7 spare (0)
+//   3 bus error response          7 ECC RAM correction
+//   8 ECC RAM uncorrectable       9 TMR core outvoted
+//  10 program reloaded           11 SEM correction (configuration memory)
+//  12 SEM uncorrectable error
 //
 // Registers, 32-bit accesses:
 //   +0x00 + 4n COUNT_n r  events on input n, saturating at 2^CountWidth - 1
@@ -20,10 +23,12 @@
 //   +0x44 SEEN         r  inputs counted since the last clear
 //   +0x48 CLEAR        w  write Key to zero every count and SEEN; other
 //                         values are ignored
+//   +0x4C CONFIG       r  the SoC's hardening configuration (HardenConfig)
 // Other offsets read as 0 and ignore writes.
 module err_counters #(
   parameter int unsigned Events    = 8,
   parameter int unsigned CountWidth = 32,
+  parameter logic [31:0] Config    = 0,
   parameter logic [31:0] Key       = 32'h5AFE_C0DE,
   parameter int unsigned AddrWidth = 32,
   parameter int unsigned DataWidth = 32,
@@ -46,6 +51,7 @@ module err_counters #(
   localparam logic [RegAddr-1:0] LevelReg = RegAddr'('h40);
   localparam logic [RegAddr-1:0] SeenReg  = RegAddr'('h44);
   localparam logic [RegAddr-1:0] ClearReg = RegAddr'('h48);
+  localparam logic [RegAddr-1:0] ConfigReg = RegAddr'('h4C);
 
   logic [RegAddr-1:0] reg_addr;
   logic               rd, clear;
@@ -85,6 +91,7 @@ module err_counters #(
       if (rd) begin
         if (reg_addr == LevelReg)     device_rdata_o <= 32'(event_i);
         else if (reg_addr == SeenReg) device_rdata_o <= 32'(seen_q);
+        else if (reg_addr == ConfigReg) device_rdata_o <= Config;
         else begin
           for (int n = 0; n < Events; n++) begin
             if (reg_addr == RegAddr'(4 * n)) device_rdata_o <= 32'(count_q[n]);

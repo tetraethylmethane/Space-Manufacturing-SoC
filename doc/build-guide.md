@@ -240,13 +240,28 @@ cleared only with the key):
 
 Each block test caught every deliberately broken version tried (9, 8 and 5).
 The system test runs the system watchdog through two real resets.
-`SecureIbex` is now a build parameter; with it on, the core needs integrity
-bits on its read data, which the SoC generates at the core's edge for now.
-The hardened core costs 53 % more LUTs and misses 50 MHz by 2.3 ns; in a
-fault-injection campaign it removed every silent corruption of core state
-(124 of 900 faults in the baseline, 0 of 900), while RAM faults stay as bad
-as before (43 % silent). The numbers, and what they do not cover, are in
-`results/README.md`.
+The first hardening and fault-injection numbers given here were withdrawn
+on 22 Nov (the injector lost some flips); see below and `results/README.md`.
+
+**Status (22 Nov 2026, WP2):** the rest of the protection is in, each with a
+block test that caught every deliberately broken version tried:
+
+- **ECC on main RAM** (`rtl/system/ram_ecc.sv`) with a **scrubber**
+  (`0x1001_2000`): 7 check bits per word, single flips corrected on reads,
+  fetches and in the background, double flips an access fault.
+- **Program reload** (`rtl/system/img_loader.sv`, `0x1001_6000`): after a
+  system watchdog reset it reloads the program from flash (`0x0038_0000`),
+  checks its CRC, then starts the core (`util/make_flash_image.py`).
+- **SEM controller** (`0x1001_3000`) for the FPGA's configuration memory, in
+  the board bitstream; not yet run on the board.
+- The **hardening ladder** C0–C4 below, with C4 as three voted cores.
+
+Every configuration passes `periph_test` and `reload_test` in simulation. In
+fault injection, silent corruption falls from 287 of 1,200 faults (C0) to
+80 (C1), 78 (C2) and none (C3, C4). No hardened configuration meets 50 MHz,
+because the ECC logic sits in the memory paths; they run at 40 MHz, where the
+C3 board build has +0.72 ns of slack and C4 still misses by 1.1 ns. C3 costs
+50 % more LUTs than C0, C4 102 %. Details and limits: `results/README.md`.
 
 | Order | Module | Drives | Difficulty |
 |---|---|---|---|
@@ -359,7 +374,7 @@ slices are there.
 
 ```systemverilog
 ibex_top #(
-  .SecureIbex   (1),          // lockstep, hardened PC, shadow CSRs, RF ECC
+  .SecureIbex   (1),          // lockstep, hardened PC, RF ECC, bus integrity
   .RegFile      (RegFileFPGA), // FPGA-optimised, not FF or latch
   .RV32M        (RV32MFast),
   .RV32B        (RV32BNone),
@@ -371,6 +386,15 @@ ibex_top #(
 
 Bring out `alert_minor_o` and `alert_major_internal_o` — these are the signals
 your FDIR layer subscribes to.
+
+**As built (21 Nov):** upstream `ibex_top` ties every feature to `SecureIbex`,
+and shadow CSRs are off even with it. A small patch
+(`vendor/patches/lowrisc_ibex/0002-Separate-hardening-switches.patch`) gives
+each its own parameter (`HardenedCore`, `ShadowCSR`, `LockstepEn`,
+`RegFileECCEn`, `MemECCEn`), defaulting to the old behaviour, so the ladder
+below can be built one step at a time. It also adds `ClockGating`: each
+core's clock gate is a BUFGCE, and the clock BUFG can feed only the two next
+to it, so C4's three cores run ungated.
 
 ### Built by you
 
@@ -410,6 +434,16 @@ Build the same design five times, changing one thing at a time:
 | **C2** | `SecureIbex=0` + RF ECC, hardened PC, shadow CSRs | C1 + voters on peripheral FSMs |
 | **C3** | `SecureIbex=1` (adds lockstep) | C2 |
 | **C4** | Triplicated core | C2 |
+
+**As built (21 Nov):** one parameter, `HardenConfig` (0–4), in
+`ibex_demo_system.sv` and as a FuseSoC option. C2 has the hardened core and
+shadow CSRs but no voters on peripheral FSMs. C3 adds lockstep and the bus
+integrity bits, which the ECC RAM supplies from its stored check bits. C4 is
+three cores, each as in C2, whose outputs are voted bit by bit; a core that
+disagrees is outvoted and counted, and the three are back in step after the
+next reset. Hardened builds run at 40 MHz (`--SysClkMHz=40`, with
+firmware built for `-DSYSCLK_FREQ=40000000`); none meets 50 MHz. Results:
+`results/README.md`.
 
 Record for each: LUT / FF / BRAM / DSP utilisation, Fmax, power
 (`report_power` + USB meter), control-loop WCET margin, and fault-injection

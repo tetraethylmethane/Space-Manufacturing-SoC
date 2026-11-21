@@ -31,7 +31,10 @@
 #define FDIR_BASE 0x10010000
 #define WDOG_BASE 0x10011000
 #define TGUARD_BASE 0x10014000
+#define SCRUB_BASE 0x10012000
+#define SEM_BASE 0x10013000
 #define SYSWDT_BASE 0x10015000
+#define RELOAD_BASE 0x10016000
 
 // Verilator only: character output and $finish.
 #define SIM_CTRL_BASE 0x1000F000

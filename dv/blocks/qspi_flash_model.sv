@@ -8,7 +8,12 @@
 // check any range without loading a memory. SPI mode 0: the model samples DQ0
 // when SCK rises and changes its outputs when SCK falls.
 module qspi_flash_model #(
-  parameter bit QuadInit = 1'b0
+  parameter bit QuadInit = 1'b0,
+  // An image can be laid over the contents at ImageBase: a test writes
+  // image[] and image_len, or passes +flash_image=<hex file, one byte per
+  // line> and +flash_image_len=<bytes>.
+  parameter logic [23:0] ImageBase = 24'h38_0000,
+  parameter int unsigned ImageMax  = 32'h2_0010
 ) (
   input  logic       rst_ni,
   input  logic       sck_i,
@@ -18,7 +23,21 @@ module qspi_flash_model #(
   output logic [3:0] dq_oe_o
 );
 
+  logic [7:0] image [ImageMax];
+  int unsigned image_len = 0;
+  initial begin
+    string f;
+    if ($value$plusargs("flash_image=%s", f)) begin
+      $readmemh(f, image);
+      void'($value$plusargs("flash_image_len=%d", image_len));
+    end
+  end
+
+  localparam int unsigned IdxW = $clog2(ImageMax);
   function automatic logic [7:0] byte_at(input logic [23:0] a);
+    int unsigned off;
+    off = 32'(a) - 32'(ImageBase);
+    if (a >= ImageBase && off < image_len) return image[IdxW'(off)];
     return (a[7:0] * 8'h1D) ^ a[15:8] ^ {a[19:16], a[23:20]} ^ 8'hA5;
   endfunction
 

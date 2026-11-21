@@ -88,7 +88,8 @@ module tb_errcnt;
     for (int n = 0; n < N; n++) expect_reg(Base + 4 * n, 0, $sformatf("COUNT%0d after reset", n));
     expect_reg(Seen, 0, "SEEN after reset");
     expect_reg(Level, 0, "LEVEL after reset");
-    expect_reg(Base + 'h4C, 0, "unused offset");
+    expect_reg(Base + 'h4C, 0, "CONFIG (0 in this build)");
+    expect_reg(Base + 'h50, 0, "unused offset");
     expect_reg(Base + 'h20, 0, "offset past the counters");
 
     // Each input counts only itself; a long pulse counts once.

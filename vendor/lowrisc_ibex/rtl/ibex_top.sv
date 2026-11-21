@@ -33,6 +33,25 @@ module ibex_top import ibex_pkg::*; #(
   parameter bit                     DbgTriggerEn                 = 1'b0,
   parameter int unsigned            DbgHwBreakNum                = 1,
   parameter bit                     SecureIbex                   = 1'b0,
+  // Each SecureIbex feature on its own. The defaults follow SecureIbex.
+  //   HardenedCore: PC increment check, data-independent timing, multi-bit
+  //                 enables, load/store response checks, dummy instructions
+  //   ShadowCSR:    shadow copies of the security-critical CSRs (off in
+  //                 SecureIbex too)
+  //   LockstepEn:   a second, delayed core compared with the first
+  //   RegFileECC:   SECDED on the register file, with write-enable and read
+  //                 mux checks
+  //   MemECCEn:     integrity bits on the instruction and data buses
+  //   ClockGating:  the core's clock gate (off: the core runs on clk_i, and
+  //                 core_sleep_o still reports sleep). On an FPGA each gate
+  //                 is a BUFGCE, and a BUFG can only feed the BUFGs next to
+  //                 it, so three cores cannot each have one.
+  parameter bit                     HardenedCore                 = SecureIbex,
+  parameter bit                     ShadowCSR                    = 1'b0,
+  parameter bit                     LockstepEn                   = SecureIbex,
+  parameter bit                     RegFileECCEn                 = SecureIbex,
+  parameter bit                     MemECCEn                     = SecureIbex,
+  parameter bit                     ClockGating                  = 1'b1,
   parameter bit                     ICacheScramble               = 1'b0,
   parameter int unsigned            ICacheScrNumPrinceRoundsHalf = 2,
   parameter lfsr_seed_t             RndCnstLfsrSeed              = RndCnstLfsrSeedDefault,
@@ -147,14 +166,14 @@ module ibex_top import ibex_pkg::*; #(
   input logic                          scan_rst_ni
 );
 
-  localparam bit          Lockstep              = SecureIbex;
+  localparam bit          Lockstep              = LockstepEn;
   localparam bit          ResetAll              = Lockstep;
-  localparam bit          DummyInstructions     = SecureIbex;
-  localparam bit          RegFileECC            = SecureIbex;
-  localparam bit          RegFileWrenCheck      = SecureIbex;
-  localparam bit          RegFileRdataMuxCheck  = SecureIbex;
+  localparam bit          DummyInstructions     = HardenedCore;
+  localparam bit          RegFileECC            = RegFileECCEn;
+  localparam bit          RegFileWrenCheck      = RegFileECCEn;
+  localparam bit          RegFileRdataMuxCheck  = RegFileECCEn;
   localparam int unsigned RegFileDataWidth      = RegFileECC ? 32 + 7 : 32;
-  localparam bit          MemECC                = SecureIbex;
+  localparam bit          MemECC                = MemECCEn;
   localparam int unsigned MemDataWidth          = MemECC ? 32 + 7 : 32;
   // Icache parameters
   localparam int unsigned BusSizeECC        = ICacheECC ? (BUS_SIZE + 7) : BUS_SIZE;
@@ -212,7 +231,7 @@ module ibex_top import ibex_pkg::*; #(
   // Main clock gate //
   /////////////////////
 
-  if (SecureIbex) begin : g_clock_en_secure
+  if (HardenedCore) begin : g_clock_en_secure
     // For secure Ibex core_busy_q must be a specific multi-bit pattern to enable the clock.
     prim_flop #(
       .Width($bits(ibex_mubi_t)),
@@ -242,12 +261,18 @@ module ibex_top import ibex_pkg::*; #(
 
   assign core_sleep_o = ~clock_en;
 
-  prim_clock_gating core_clock_gate_i (
-    .clk_i    (clk_i),
-    .en_i     (clock_en),
-    .test_en_i(test_en_i),
-    .clk_o    (clk)
-  );
+  if (ClockGating) begin : g_clock_gate
+    prim_clock_gating core_clock_gate_i (
+      .clk_i    (clk_i),
+      .en_i     (clock_en),
+      .test_en_i(test_en_i),
+      .clk_o    (clk)
+    );
+  end else begin : g_no_clock_gate
+    logic unused_test_en;
+    assign unused_test_en = test_en_i;
+    assign clk = clk_i;
+  end
 
   ////////////////////////
   // Core instantiation //
@@ -309,7 +334,8 @@ module ibex_top import ibex_pkg::*; #(
     .ResetAll         (ResetAll),
     .RndCnstLfsrSeed  (RndCnstLfsrSeed),
     .RndCnstLfsrPerm  (RndCnstLfsrPerm),
-    .SecureIbex       (SecureIbex),
+    .SecureIbex       (HardenedCore),
+    .ShadowCSR        (ShadowCSR),
     .DummyInstructions(DummyInstructions),
     .RegFileECC       (RegFileECC),
     .RegFileDataWidth (RegFileDataWidth),
@@ -1015,7 +1041,8 @@ module ibex_top import ibex_pkg::*; #(
       .ResetAll         (ResetAll),
       .RndCnstLfsrSeed  (RndCnstLfsrSeed),
       .RndCnstLfsrPerm  (RndCnstLfsrPerm),
-      .SecureIbex       (SecureIbex),
+      .SecureIbex       (HardenedCore),
+      .ShadowCSR        (ShadowCSR),
       .DummyInstructions(DummyInstructions),
       .RegFileECC       (RegFileECC),
       .RegFileDataWidth (RegFileDataWidth),
@@ -1228,7 +1255,7 @@ module ibex_top import ibex_pkg::*; #(
     // Should only see a request response if we're expecting one
     `ASSERT(PendingAccessTrackingCorrect, data_rvalid_i |-> pending_dside_accesses_q[0])
 
-    if (SecureIbex) begin : g_secure_ibex_mem_assert
+    if (MemECC) begin : g_secure_ibex_mem_assert
       // For SecureIbex responses to both writes and reads must specify rdata and rdata_intg (for
       // writes rdata is effectively ignored by rdata_intg still checked against rdata)
       `ASSERT_KNOWN_IF(IbexDataRPayloadX, {data_rdata_i, data_rdata_intg_i},

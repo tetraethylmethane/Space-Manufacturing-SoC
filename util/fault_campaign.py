@@ -5,6 +5,8 @@ Runs sw/c/tests/fi_workload once without a fault, then once per injected
 fault, and sorts each faulty run by what happened:
 
   masked      right result, nothing raised
+  corrected   right result; the fault was corrected on the way (ECC RAM) or
+              outvoted (triplicated core), and counted
   sdc         wrong result, nothing raised (silent data corruption)
   alert       an Ibex alert was raised (the system watchdog then resets the
               SoC on a major alert)
@@ -13,11 +15,11 @@ fault, and sorts each faulty run by what happened:
   garbled     the run ended, but its report line was corrupted (undetected)
   hang        still running at the time limit, with nothing detected
 
-A run that raised an alert or a watchdog reset but never printed a valid
-report afterwards is still counted as detected; the "recovered" column says
-whether the restarted program then ran correctly. The RAM is not reloaded by
-a reset, so a fault that corrupted memory before it was caught can keep the
-program failing after the reset.
+After a system watchdog reset the workload runs again from the start, so
+for a detected fault the "recovered" column says whether the final result
+was right. The program's image is put in the simulated flash (unless
+--no-image), so the image loader can reload it after the reset; without it,
+the RAM keeps whatever the fault left there.
 
 Usage (WSL):
   util/fault_campaign.py --sim ~/space-am-soc-fi0/sim_fi-verilator/Vtop_verilator \
@@ -39,14 +41,15 @@ from collections import Counter
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ELF = os.path.join(REPO, 'sw/c/build/tests/fi_workload')
 TARGETS = {'rf': 1, 'instr': 2, 'pc': 3, 'ram': 4}
-OUTCOMES = ['masked', 'sdc', 'alert', 'watchdog', 'trap', 'garbled', 'hang']
+OUTCOMES = ['masked', 'corrected', 'sdc', 'alert', 'watchdog', 'trap', 'garbled', 'hang']
+IMAGE = []  # plusargs for the flash image, set in main()
 RAM_BASE = 0x0
 
 
 def run_once(sim, elf, target=0, cycle=0, index=0, bit=0, limit=60):
     with tempfile.TemporaryDirectory() as d:
         args = [sim, f'--meminit=ram,{elf}', f'+fi_target={target}', f'+fi_cycle={cycle}',
-                f'+fi_index={index}', f'+fi_bit={bit}']
+                f'+fi_index={index}', f'+fi_bit={bit}'] + IMAGE
         timed_out = False
         try:
             p = subprocess.run(args, cwd=d, capture_output=True, text=True, timeout=limit,
@@ -64,40 +67,39 @@ def run_once(sim, elf, target=0, cycle=0, index=0, bit=0, limit=60):
 
 
 def parse(log):
-    """Returns (kind, value, alerts) from the workload's last FI line."""
-    lines = [l for l in log.splitlines() if l.startswith('FI: ')]
-    if not lines:
-        return None, None, None
-    m = re.match(r'FI: (RESULT|RESET|TRAP) ([0-9A-Fa-f]+) ALERTS ([0-9A-Fa-f]+) ([0-9A-Fa-f]+) '
-                 r'([0-9A-Fa-f]+) ([0-9A-Fa-f]+)', lines[-1])
-    if not m:
-        return None, None, None
-    return m.group(1), int(m.group(2), 16), [int(m.group(i), 16) for i in range(3, 7)]
+    """Returns (reset causes, kind, value, counters) from the workload's output."""
+    resets = [int(m.group(1), 16) for m in re.finditer(r'FI: RESET ([0-9A-Fa-f]+)', log)]
+    ends = list(re.finditer(r'FI: (RESULT|TRAP) ([0-9A-Fa-f]+) ALERTS((?: [0-9A-Fa-f]+)+)', log))
+    if not ends:
+        return resets, None, None, None
+    m = ends[-1]
+    return resets, m.group(1), int(m.group(2), 16), [int(x, 16) for x in m.group(3).split()]
 
 
 def classify(log, golden, out='', timed_out=False):
-    """Returns (outcome, recovered)."""
-    kind, value, alerts = parse(log)
+    """Returns (outcome, recovered). Counters: minor, major, bus alerts, bus
+    errors, ECC corrected, ECC uncorrectable, TMR mismatches, reloads."""
+    resets, kind, value, counts = parse(log)
     alert_seen = 'FI: major alert' in out
-    reset_seen = 'FI: system watchdog reset' in out
+    raised = alert_seen or (counts is not None and sum(counts[:3]) > 0)
+    if resets:
+        det = 'alert' if (3 in resets or raised) else 'watchdog'
+    elif kind == 'TRAP':
+        det = 'alert' if raised else 'trap'
+    elif raised:
+        det = 'alert'
+    else:
+        det = None
     if kind is None:
-        if alert_seen:
-            return 'alert', False
-        if reset_seen:
-            return 'watchdog', False
-        return ('hang' if timed_out else 'garbled'), False
-    return classify_report(kind, value, alerts, golden, alert_seen), True
-
-
-def classify_report(kind, value, alerts, golden, alert_seen):
-    raised = sum(alerts[:3]) > 0 or alert_seen
-    if kind == 'RESET':
-        return 'alert' if value == 3 or raised else 'watchdog'
-    if kind == 'TRAP':
-        return 'alert' if raised else 'trap'
-    if raised:
-        return 'alert'
-    return 'masked' if value == golden else 'sdc'
+        return (det or ('hang' if timed_out else 'garbled')), False
+    ok = kind == 'RESULT' and value == golden
+    if det:
+        return det, ok
+    if not ok:
+        return 'sdc', False
+    if counts[4] > 0 or counts[6] > 0:
+        return 'corrected', True
+    return 'masked', True
 
 
 def ram_words(elf):
@@ -131,11 +133,18 @@ def main():
     ap.add_argument('--seed', type=int, default=1)
     ap.add_argument('--jobs', type=int, default=max(1, (os.cpu_count() or 2) - 1))
     ap.add_argument('--out', required=True)
+    ap.add_argument('--no-image', action='store_true', help='no program image in flash')
     args = ap.parse_args()
 
+    if not args.no_image:
+        d = tempfile.mkdtemp(prefix='fi_img_')
+        n = subprocess.run([sys.executable, os.path.join(REPO, 'util/make_flash_image.py'), args.elf,
+                            os.path.join(d, 'img')], capture_output=True, text=True, check=True).stdout.strip()
+        IMAGE.extend([f'+flash_image={d}/img.hex', f'+flash_image_len={n}'])
+
     log, cycles, _, _ = run_once(args.sim, args.elf)
-    kind, golden, alerts = parse(log)
-    if kind != 'RESULT' or sum(alerts) != 0 or not cycles:
+    resets, kind, golden, alerts = parse(log)
+    if kind != 'RESULT' or resets or sum(alerts) != 0 or not cycles:
         sys.exit(f'golden run failed: {log!r}')
     print(f'{args.label}: golden signature {golden:08x}, {cycles} cycles')
 
@@ -163,7 +172,7 @@ def main():
     for t in args.targets.split(','):
         c = Counter(r[4] for r in rows if r[0] == t)
         n = sum(c.values())
-        bad = sum(1 for r in rows if r[0] == t and r[4] in ('alert', 'watchdog') and not r[5])
+        bad = sum(1 for r in rows if r[0] == t and r[4] in ('alert', 'watchdog', 'trap') and not r[5])
         print(f'{t:8}' + ''.join(f'{c[o]:>10}' for o in OUTCOMES) + f'{n:>8}{bad:>10}')
 
 

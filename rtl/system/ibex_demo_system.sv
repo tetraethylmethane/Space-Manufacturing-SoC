@@ -20,6 +20,12 @@
 // - Thermal interlock: heaters off in hardware when a reading leaves its window.
 // - System watchdog: resets the SoC when firmware stops, or on a major alert.
 // - Error counters: alerts, bus errors and protection events.
+// - Main RAM with SECDED ECC and a scrubber (hardened configurations).
+// - Program reload from flash after a system watchdog reset.
+// - Registers for the SEM controller (configuration memory scrubbing and
+//   error injection), which the board top level provides.
+// - The hardening configurations C0-C4 (HardenConfig): Ibex's hardening
+//   features one at a time, and a triplicated core.
 module ibex_demo_system #(
   parameter int                 GpiWidth       = 8,
   parameter int                 GpoWidth       = 16,
@@ -39,13 +45,20 @@ module ibex_demo_system #(
   // temperature guards every channel in HeaterMask.
   parameter logic [PwmWidth-1:0] BedHeaterMask     = '0,
   parameter logic [PwmWidth-1:0] ChamberHeaterMask = '0,
-  // Ibex security hardening: dual-core lockstep, register file ECC, bus
-  // integrity, hardened PC and shadow CSRs (the hardened builds).
-  parameter bit                  SecureIbex    = 1'b0,
-  // Reset values of the system watchdog timeout and the interlock's stale
-  // limit, in clocks (2 s and 100 ms at 50 MHz).
-  parameter logic [31:0]        SysWdtTimeout  = 32'd100_000_000,
-  parameter logic [31:0]        TguardStale    = 32'd5_000_000,
+  // Hardening configuration, each adding to the one before (build guide,
+  // Stage 6):
+  //   0  baseline
+  //   1  register file ECC; main RAM ECC and scrubber
+  //   2  1 + hardened core (PC increment check, data-independent timing,
+  //      multi-bit enables, response checks) and shadow CSRs
+  //   3  2 + lockstep core and bus integrity bits
+  //   4  2 + three cores voting (no lockstep)
+  parameter int unsigned        HardenConfig   = 0,
+  // Reset values of the timeouts, in clocks: heater watchdog 1 s, system
+  // watchdog 2 s, interlock stale limit 100 ms, camera frame 2 s.
+  parameter logic [31:0]        WdogTimeout    = 32'(ClockFrequency),
+  parameter logic [31:0]        SysWdtTimeout  = 32'(2 * ClockFrequency),
+  parameter logic [31:0]        TguardStale    = 32'(ClockFrequency / 10),
   // RAM size and base. The FPGA builds keep the defaults (code and data share
   // the IRAM window for now); the compliance simulation (sim_riscof) uses a
   // larger RAM elsewhere because some tests exceed 128 KiB.
@@ -90,6 +103,17 @@ module ibex_demo_system #(
   input  logic                cam_href_i,
   input  logic                cam_vsync_i,
   input  logic [7:0]          cam_d_i,
+  // SEM controller (rtl/fpga/sem_boolean.sv on the board; tied off in
+  // simulation).
+  input  logic [7:0]          sem_status_i,
+  output logic                sem_inject_strobe_o,
+  output logic [39:0]         sem_inject_address_o,
+  input  logic [7:0]          sem_monitor_txdata_i,
+  input  logic                sem_monitor_txwrite_i,
+  output logic                sem_monitor_txfull_o,
+  output logic [7:0]          sem_monitor_rxdata_o,
+  input  logic                sem_monitor_rxread_i,
+  output logic                sem_monitor_rxempty_o,
 
   input  logic        tck_i,    // JTAG test clock pad
   input  logic        tms_i,    // JTAG test mode select pad
@@ -121,6 +145,17 @@ module ibex_demo_system #(
   localparam logic [31:0] FDIR_START     = soc_pkg::FDIR_BASE;
   localparam logic [31:0] TGUARD_START   = soc_pkg::TGUARD_BASE;
   localparam logic [31:0] SYSWDT_START   = soc_pkg::SYSWDT_BASE;
+  localparam logic [31:0] SCRUB_START    = soc_pkg::SCRUB_BASE;
+  localparam logic [31:0] RELOAD_START   = soc_pkg::RELOAD_BASE;
+  localparam logic [31:0] SEM_START      = soc_pkg::SEM_BASE;
+
+  localparam bit MemEcc        = HardenConfig >= 1;
+  localparam bit CoreRfEcc     = HardenConfig >= 1;
+  localparam bit CoreHardened  = HardenConfig >= 2;
+  localparam bit CoreShadowCsr = HardenConfig >= 2;
+  localparam bit CoreLockstep  = HardenConfig == 3;
+  localparam bit CoreBusIntg   = HardenConfig == 3;
+  localparam bit CoreTmr       = HardenConfig == 4;
 
   localparam logic [31:0] DEBUG_START    = soc_pkg::DEBUG_BASE;
   localparam logic [31:0] DEBUG_MASK     = ~(soc_pkg::DEBUG_SIZE-1);
@@ -154,19 +189,27 @@ module ibex_demo_system #(
     Fdir,
     Tguard,
     SysWdt,
+    Scrub,
+    Reload,
+    Sem,
     SimCtrl,
     DbgDev
   } bus_device_e;
 
-  localparam int NrDevices = DBG ? 18 : 17;
+  localparam int NrDevices = DBG ? 21 : 20;
   localparam int NrHosts   = DBG ? 2 : 1;
 
   // Interrupts.
   logic timer_irq;
   logic uart_irq;
 
-  // Host signals.
+  // Host signals. host_req_raw is what the hosts ask for; the bus sees it
+  // only while bus_hold is low (the clock after a partial store to the ECC
+  // RAM, its power-on pass, and a program reload), and a held host simply
+  // gets its grant a clock later.
+  logic        host_req_raw  [NrHosts];
   logic        host_req      [NrHosts];
+  logic        bus_hold;
   logic        host_gnt      [NrHosts];
   logic [31:0] host_addr     [NrHosts];
   logic        host_we       [NrHosts];
@@ -252,6 +295,12 @@ module ibex_demo_system #(
   assign cfg_device_addr_mask[Tguard]  = PERIPH_MASK;
   assign cfg_device_addr_base[SysWdt]  = SYSWDT_START;
   assign cfg_device_addr_mask[SysWdt]  = PERIPH_MASK;
+  assign cfg_device_addr_base[Scrub]   = SCRUB_START;
+  assign cfg_device_addr_mask[Scrub]   = PERIPH_MASK;
+  assign cfg_device_addr_base[Reload]  = RELOAD_START;
+  assign cfg_device_addr_mask[Reload]  = PERIPH_MASK;
+  assign cfg_device_addr_base[Sem]     = SEM_START;
+  assign cfg_device_addr_mask[Sem]     = PERIPH_MASK;
   assign cfg_device_addr_base[SimCtrl] = SIM_CTRL_START;
   assign cfg_device_addr_mask[SimCtrl] = PERIPH_MASK;
 
@@ -262,7 +311,6 @@ module ibex_demo_system #(
   end
 
   // Tie-off unused error signals.
-  assign device_err[Ram]     = 1'b0;
   assign device_err[Gpio]    = 1'b0;
   assign device_err[Pwm]     = 1'b0;
   assign device_err[Uart]    = 1'b0;
@@ -276,7 +324,14 @@ module ibex_demo_system #(
   assign device_err[Fdir]    = 1'b0;
   assign device_err[Tguard]  = 1'b0;
   assign device_err[SysWdt]  = 1'b0;
+  assign device_err[Scrub]   = 1'b0;
+  assign device_err[Reload]  = 1'b0;
+  assign device_err[Sem]     = 1'b0;
   assign device_err[SimCtrl] = 1'b0;
+
+  for (genvar h = 0; h < NrHosts; h++) begin : g_host_hold
+    assign host_req[h] = host_req_raw[h] & ~bus_hold;
+  end
 
   bus #(
     .NrDevices    ( NrDevices ),
@@ -330,28 +385,66 @@ module ibex_demo_system #(
 
   assign core_instr_rdata = core_instr_sel_dbg ? dbg_device_rdata : mem_instr_rdata;
 
-  assign rst_core_n = rst_soc_n & ~ndmreset_req;
+  // The core stays in reset during a reload, and does not fetch until the
+  // RAM's power-on ECC pass is done. (Holding it in reset for the pass
+  // instead would leave its reset without a falling edge in simulation.)
+  logic ram_init_done, reload_busy;
+  assign rst_core_n = rst_soc_n & ~ndmreset_req & ~reload_busy;
 
-  // With SecureIbex the core checks integrity bits on every read. Nothing
-  // on the bus stores them yet, so they are generated here, at the core's
-  // edge; they protect the core's own path, not the memories.
-  logic [6:0] instr_rdata_intg, data_rdata_intg;
-  logic       alert_minor, alert_major_internal, alert_major_bus;
-  if (SecureIbex) begin : g_intg
+  // Integrity bits for the core's read data (configuration 3). Words from the
+  // ECC RAM carry the check bits it stores, so the check runs from the RAM
+  // cell to the core; anything else gets bits generated here.
+  localparam int unsigned NCores = CoreTmr ? 3 : 1;
+  logic [6:0]  instr_rdata_intg, data_rdata_intg, mem_instr_rintg, ram_a_rintg;
+  logic        core_instr_err, mem_instr_err, core_ram_q;
+  logic        alert_minor, alert_major_internal, alert_major_bus, tmr_mismatch;
+  if (CoreBusIntg) begin : g_intg
     logic [38:0] instr_cw, data_cw;
     prim_secded_inv_39_32_enc u_instr_intg (.data_i(core_instr_rdata), .data_o(instr_cw));
     prim_secded_inv_39_32_enc u_data_intg  (.data_i(host_rdata[CoreD]), .data_o(data_cw));
-    assign instr_rdata_intg = instr_cw[38:32];
-    assign data_rdata_intg  = data_cw[38:32];
+    assign instr_rdata_intg = (MemEcc && !core_instr_sel_dbg) ? mem_instr_rintg : instr_cw[38:32];
+    assign data_rdata_intg  = (MemEcc && core_ram_q) ? ram_a_rintg : data_cw[38:32];
     logic unused_cw;
     assign unused_cw = ^{instr_cw[31:0], data_cw[31:0]};
   end else begin : g_no_intg
     assign instr_rdata_intg = '0;
     assign data_rdata_intg  = '0;
+    logic unused_intg;
+    assign unused_intg = ^{mem_instr_rintg, ram_a_rintg, core_ram_q};
   end
 
+  // The response the core is waiting for comes from the RAM.
+  always_ff @(posedge clk_sys_i or negedge rst_soc_n) begin
+    if (!rst_soc_n) core_ram_q <= 1'b0;
+    else if (host_req[CoreD] && host_gnt[CoreD]) begin
+      core_ram_q <= (host_addr[CoreD] & MEM_MASK) == MEM_START;
+    end
+  end
+
+  // An uncorrectable error on a fetch from the RAM is an instruction access
+  // fault.
+  assign core_instr_err = core_instr_rvalid && !core_instr_sel_dbg && mem_instr_err;
+
+  // Outputs of each core; with one core they go straight out, with three
+  // (configuration 4) each bit is the majority of the three.
+  logic        core_instr_req_c   [NCores];
+  logic [31:0] core_instr_addr_c  [NCores];
+  logic        core_data_req      [NCores];
+  logic        core_data_we       [NCores];
+  logic [3:0]  core_data_be       [NCores];
+  logic [31:0] core_data_addr     [NCores];
+  logic [31:0] core_data_wdata    [NCores];
+  logic        core_alert_minor   [NCores];
+  logic        core_alert_major_int [NCores];
+  logic        core_alert_major_bus [NCores];
+
   ibex_top #(
-    .SecureIbex      ( SecureIbex                              ),
+    .HardenedCore    ( CoreHardened                            ),
+    .ShadowCSR       ( CoreShadowCsr                           ),
+    .LockstepEn      ( CoreLockstep                            ),
+    .RegFileECCEn    ( CoreRfEcc                               ),
+    .MemECCEn        ( CoreBusIntg                             ),
+    .ClockGating     ( !CoreTmr                                ),
     .RegFile         ( RegFile                                 ),
     .MHPMCounterNum  ( 10                                      ),
     .RV32M           ( ibex_pkg::RV32MFast                     ),
@@ -372,21 +465,21 @@ module ibex_demo_system #(
     // First instruction executed is at 0x0 + 0x80.
     .boot_addr_i(MEM_START),
 
-    .instr_req_o       (core_instr_req),
+    .instr_req_o       (core_instr_req_c[0]),
     .instr_gnt_i       (core_instr_gnt),
     .instr_rvalid_i    (core_instr_rvalid),
-    .instr_addr_o      (core_instr_addr),
+    .instr_addr_o      (core_instr_addr_c[0]),
     .instr_rdata_i     (core_instr_rdata),
     .instr_rdata_intg_i(instr_rdata_intg),
-    .instr_err_i       ('0),
+    .instr_err_i       (core_instr_err),
 
-    .data_req_o       (host_req[CoreD]),
+    .data_req_o       (core_data_req[0]),
     .data_gnt_i       (host_gnt[CoreD]),
     .data_rvalid_i    (host_rvalid[CoreD]),
-    .data_we_o        (host_we[CoreD]),
-    .data_be_o        (host_be[CoreD]),
-    .data_addr_o      (host_addr[CoreD]),
-    .data_wdata_o     (host_wdata[CoreD]),
+    .data_we_o        (core_data_we[0]),
+    .data_be_o        (core_data_be[0]),
+    .data_addr_o      (core_data_addr[0]),
+    .data_wdata_o     (core_data_wdata[0]),
     .data_wdata_intg_o(),
     .data_rdata_i     (host_rdata[CoreD]),
     .data_rdata_intg_i(data_rdata_intg),
@@ -407,35 +500,249 @@ module ibex_demo_system #(
     .crash_dump_o       (),
     .double_fault_seen_o(),
 
-    .fetch_enable_i        (ibex_pkg::IbexMuBiOn),  // multi-bit when SecureIbex
-    .alert_minor_o         (alert_minor),
-    .alert_major_internal_o(alert_major_internal),
-    .alert_major_bus_o     (alert_major_bus),
+    .fetch_enable_i        (ram_init_done ? ibex_pkg::IbexMuBiOn : ibex_pkg::IbexMuBiOff),
+    .alert_minor_o         (core_alert_minor[0]),
+    .alert_major_internal_o(core_alert_major_int[0]),
+    .alert_major_bus_o     (core_alert_major_bus[0]),
     .core_sleep_o          ()
   );
 
-  ram_2p #(
-      .Depth       ( MEM_SIZE / 4 ),
-      .MemInitFile ( SRAMInitFile )
+  if (CoreTmr) begin : g_tmr
+    // Kept apart in synthesis, so the three copies stay three.
+    (* dont_touch = "yes" *)
+    ibex_top #(
+      .HardenedCore    ( CoreHardened                            ),
+      .ShadowCSR       ( CoreShadowCsr                           ),
+      .LockstepEn      ( CoreLockstep                            ),
+      .RegFileECCEn    ( CoreRfEcc                               ),
+      .MemECCEn        ( CoreBusIntg                             ),
+      .ClockGating     ( !CoreTmr                                ),
+      .RegFile         ( RegFile                                 ),
+      .MHPMCounterNum  ( 10                                      ),
+      .RV32M           ( ibex_pkg::RV32MFast                     ),
+      .RV32B           ( ibex_pkg::RV32BNone                     ),
+      .DbgTriggerEn    ( DbgTriggerEn                            ),
+      .DbgHwBreakNum   ( DbgHwBreakNum                           ),
+      .DmHaltAddr      ( DEBUG_START + dm::HaltAddress[31:0]     ),
+      .DmExceptionAddr ( DEBUG_START + dm::ExceptionAddress[31:0])
+    ) u_top_b (
+      .clk_i (clk_sys_i),
+      .rst_ni(rst_core_n),
+  
+      .test_en_i  ('b0),
+      .scan_rst_ni(1'b1),
+      .ram_cfg_i  ('b0),
+  
+      .hart_id_i  (32'b0),
+      // First instruction executed is at 0x0 + 0x80.
+      .boot_addr_i(MEM_START),
+  
+      .instr_req_o       (core_instr_req_c[1]),
+      .instr_gnt_i       (core_instr_gnt),
+      .instr_rvalid_i    (core_instr_rvalid),
+      .instr_addr_o      (core_instr_addr_c[1]),
+      .instr_rdata_i     (core_instr_rdata),
+      .instr_rdata_intg_i(instr_rdata_intg),
+      .instr_err_i       (core_instr_err),
+  
+      .data_req_o       (core_data_req[1]),
+      .data_gnt_i       (host_gnt[CoreD]),
+      .data_rvalid_i    (host_rvalid[CoreD]),
+      .data_we_o        (core_data_we[1]),
+      .data_be_o        (core_data_be[1]),
+      .data_addr_o      (core_data_addr[1]),
+      .data_wdata_o     (core_data_wdata[1]),
+      .data_wdata_intg_o(),
+      .data_rdata_i     (host_rdata[CoreD]),
+      .data_rdata_intg_i(data_rdata_intg),
+      .data_err_i       (host_err[CoreD]),
+  
+      .irq_software_i(1'b0),
+      .irq_timer_i   (timer_irq),
+      .irq_external_i(1'b0),
+      .irq_fast_i    ({14'b0, uart_irq}),
+      .irq_nm_i      (1'b0),
+  
+      .scramble_key_valid_i('0),
+      .scramble_key_i      ('0),
+      .scramble_nonce_i    ('0),
+      .scramble_req_o      (),
+  
+      .debug_req_i        (dm_debug_req),
+      .crash_dump_o       (),
+      .double_fault_seen_o(),
+  
+      .fetch_enable_i        (ram_init_done ? ibex_pkg::IbexMuBiOn : ibex_pkg::IbexMuBiOff),
+      .alert_minor_o         (core_alert_minor[1]),
+      .alert_major_internal_o(core_alert_major_int[1]),
+      .alert_major_bus_o     (core_alert_major_bus[1]),
+      .core_sleep_o          ()
+    );
+
+    (* dont_touch = "yes" *)
+    ibex_top #(
+      .HardenedCore    ( CoreHardened                            ),
+      .ShadowCSR       ( CoreShadowCsr                           ),
+      .LockstepEn      ( CoreLockstep                            ),
+      .RegFileECCEn    ( CoreRfEcc                               ),
+      .MemECCEn        ( CoreBusIntg                             ),
+      .ClockGating     ( !CoreTmr                                ),
+      .RegFile         ( RegFile                                 ),
+      .MHPMCounterNum  ( 10                                      ),
+      .RV32M           ( ibex_pkg::RV32MFast                     ),
+      .RV32B           ( ibex_pkg::RV32BNone                     ),
+      .DbgTriggerEn    ( DbgTriggerEn                            ),
+      .DbgHwBreakNum   ( DbgHwBreakNum                           ),
+      .DmHaltAddr      ( DEBUG_START + dm::HaltAddress[31:0]     ),
+      .DmExceptionAddr ( DEBUG_START + dm::ExceptionAddress[31:0])
+    ) u_top_c (
+      .clk_i (clk_sys_i),
+      .rst_ni(rst_core_n),
+  
+      .test_en_i  ('b0),
+      .scan_rst_ni(1'b1),
+      .ram_cfg_i  ('b0),
+  
+      .hart_id_i  (32'b0),
+      // First instruction executed is at 0x0 + 0x80.
+      .boot_addr_i(MEM_START),
+  
+      .instr_req_o       (core_instr_req_c[2]),
+      .instr_gnt_i       (core_instr_gnt),
+      .instr_rvalid_i    (core_instr_rvalid),
+      .instr_addr_o      (core_instr_addr_c[2]),
+      .instr_rdata_i     (core_instr_rdata),
+      .instr_rdata_intg_i(instr_rdata_intg),
+      .instr_err_i       (core_instr_err),
+  
+      .data_req_o       (core_data_req[2]),
+      .data_gnt_i       (host_gnt[CoreD]),
+      .data_rvalid_i    (host_rvalid[CoreD]),
+      .data_we_o        (core_data_we[2]),
+      .data_be_o        (core_data_be[2]),
+      .data_addr_o      (core_data_addr[2]),
+      .data_wdata_o     (core_data_wdata[2]),
+      .data_wdata_intg_o(),
+      .data_rdata_i     (host_rdata[CoreD]),
+      .data_rdata_intg_i(data_rdata_intg),
+      .data_err_i       (host_err[CoreD]),
+  
+      .irq_software_i(1'b0),
+      .irq_timer_i   (timer_irq),
+      .irq_external_i(1'b0),
+      .irq_fast_i    ({14'b0, uart_irq}),
+      .irq_nm_i      (1'b0),
+  
+      .scramble_key_valid_i('0),
+      .scramble_key_i      ('0),
+      .scramble_nonce_i    ('0),
+      .scramble_req_o      (),
+  
+      .debug_req_i        (dm_debug_req),
+      .crash_dump_o       (),
+      .double_fault_seen_o(),
+  
+      .fetch_enable_i        (ram_init_done ? ibex_pkg::IbexMuBiOn : ibex_pkg::IbexMuBiOff),
+      .alert_minor_o         (core_alert_minor[2]),
+      .alert_major_internal_o(core_alert_major_int[2]),
+      .alert_major_bus_o     (core_alert_major_bus[2]),
+      .core_sleep_o          ()
+    );
+
+    function automatic logic [31:0] maj(logic [31:0] x, logic [31:0] y, logic [31:0] z);
+      return (x & y) | (x & z) | (y & z);
+    endfunction
+    logic [105:0] out_a, out_b, out_c;
+    assign out_a = {core_instr_req_c[0], core_instr_addr_c[0], core_data_req[0], core_data_we[0],
+                    core_data_be[0], core_data_addr[0], core_data_wdata[0], core_alert_minor[0],
+                    core_alert_major_int[0], core_alert_major_bus[0]};
+    assign out_b = {core_instr_req_c[1], core_instr_addr_c[1], core_data_req[1], core_data_we[1],
+                    core_data_be[1], core_data_addr[1], core_data_wdata[1], core_alert_minor[1],
+                    core_alert_major_int[1], core_alert_major_bus[1]};
+    assign out_c = {core_instr_req_c[2], core_instr_addr_c[2], core_data_req[2], core_data_we[2],
+                    core_data_be[2], core_data_addr[2], core_data_wdata[2], core_alert_minor[2],
+                    core_alert_major_int[2], core_alert_major_bus[2]};
+    assign core_instr_req       = maj(32'(core_instr_req_c[0]), 32'(core_instr_req_c[1]), 32'(core_instr_req_c[2])) != 0;
+    assign core_instr_addr      = maj(core_instr_addr_c[0], core_instr_addr_c[1], core_instr_addr_c[2]);
+    assign host_req_raw[CoreD]  = maj(32'(core_data_req[0]), 32'(core_data_req[1]), 32'(core_data_req[2])) != 0;
+    assign host_we[CoreD]       = maj(32'(core_data_we[0]), 32'(core_data_we[1]), 32'(core_data_we[2])) != 0;
+    assign host_be[CoreD]       = 4'(maj(32'(core_data_be[0]), 32'(core_data_be[1]), 32'(core_data_be[2])));
+    assign host_addr[CoreD]     = maj(core_data_addr[0], core_data_addr[1], core_data_addr[2]);
+    assign host_wdata[CoreD]    = maj(core_data_wdata[0], core_data_wdata[1], core_data_wdata[2]);
+    assign alert_minor          = maj(32'(core_alert_minor[0]), 32'(core_alert_minor[1]), 32'(core_alert_minor[2])) != 0;
+    assign alert_major_internal = maj(32'(core_alert_major_int[0]), 32'(core_alert_major_int[1]), 32'(core_alert_major_int[2])) != 0;
+    assign alert_major_bus      = maj(32'(core_alert_major_bus[0]), 32'(core_alert_major_bus[1]), 32'(core_alert_major_bus[2])) != 0;
+    // A core that disagrees is outvoted; the error counters count it. The
+    // cores are not brought back into step until the next reset.
+    assign tmr_mismatch = out_a != out_b || out_a != out_c;
+  end else begin : g_single
+    assign core_instr_req       = core_instr_req_c[0];
+    assign core_instr_addr      = core_instr_addr_c[0];
+    assign host_req_raw[CoreD]  = core_data_req[0];
+    assign host_we[CoreD]       = core_data_we[0];
+    assign host_be[CoreD]       = core_data_be[0];
+    assign host_addr[CoreD]     = core_data_addr[0];
+    assign host_wdata[CoreD]    = core_data_wdata[0];
+    assign alert_minor          = core_alert_minor[0];
+    assign alert_major_internal = core_alert_major_int[0];
+    assign alert_major_bus      = core_alert_major_bus[0];
+    assign tmr_mismatch         = 1'b0;
+  end
+
+  // Main RAM. With MemEcc it stores check bits, corrects on the way out and
+  // scrubs; during a reload the loader writes it instead of the bus.
+  logic        ram_a_req, ram_a_we, ram_a_rvalid, ram_a_err, ram_hold, ecc_ce, ecc_ue;
+  logic [3:0]  ram_a_be;
+  logic [31:0] ram_a_addr, ram_a_wdata, ram_a_rdata;
+  logic        ld_m_req;
+  logic [31:0] ld_m_addr, ld_m_wdata;
+
+  assign ram_a_req   = reload_busy ? ld_m_req   : device_req[Ram];
+  assign ram_a_we    = reload_busy ? 1'b1       : device_we[Ram];
+  assign ram_a_be    = reload_busy ? 4'hF       : device_be[Ram];
+  assign ram_a_addr  = reload_busy ? ld_m_addr  : device_addr[Ram];
+  assign ram_a_wdata = reload_busy ? ld_m_wdata : device_wdata[Ram];
+  assign device_rvalid[Ram] = ram_a_rvalid && !reload_busy;
+  assign device_rdata[Ram]  = ram_a_rdata;
+  assign device_err[Ram]    = ram_a_err && !reload_busy;
+  assign bus_hold = ram_hold | reload_busy;
+
+  ram_ecc #(
+    .Ecc        ( MemEcc       ),
+    .Depth      ( MEM_SIZE / 4 ),
+    .MemInitFile( SRAMInitFile )
   ) u_ram (
     .clk_i (clk_sys_i),
-    .rst_ni(rst_soc_n),
+    .rst_ni(rst_sys_ni),
 
-    .a_req_i   (device_req[Ram]),
-    .a_we_i    (device_we[Ram]),
-    .a_be_i    (device_be[Ram]),
-    .a_addr_i  (device_addr[Ram]),
-    .a_wdata_i (device_wdata[Ram]),
-    .a_rvalid_o(device_rvalid[Ram]),
-    .a_rdata_o (device_rdata[Ram]),
+    .a_req_i    (ram_a_req),
+    .a_we_i     (ram_a_we),
+    .a_be_i     (ram_a_be),
+    .a_addr_i   (ram_a_addr),
+    .a_wdata_i  (ram_a_wdata),
+    .a_rvalid_o (ram_a_rvalid),
+    .a_rdata_o  (ram_a_rdata),
+    .a_rintg_o  (ram_a_rintg),
+    .a_err_o    (ram_a_err),
+    .hold_o     (ram_hold),
+    .init_done_o(ram_init_done),
 
-    .b_req_i   (mem_instr_req),
-    .b_we_i    (1'b0),
-    .b_be_i    (4'b0),
-    .b_addr_i  (core_instr_addr),
-    .b_wdata_i (32'b0),
-    .b_rvalid_o(),
-    .b_rdata_o (mem_instr_rdata)
+    .b_req_i  (mem_instr_req),
+    .b_addr_i (core_instr_addr),
+    .b_rdata_o(mem_instr_rdata),
+    .b_rintg_o(mem_instr_rintg),
+    .b_err_o  (mem_instr_err),
+
+    .reg_req_i   (device_req[Scrub]),
+    .reg_addr_i  (device_addr[Scrub]),
+    .reg_we_i    (device_we[Scrub]),
+    .reg_be_i    (device_be[Scrub]),
+    .reg_wdata_i (device_wdata[Scrub]),
+    .reg_rvalid_o(device_rvalid[Scrub]),
+    .reg_rdata_o (device_rdata[Scrub]),
+
+    .ce_o(ecc_ce),
+    .ue_o(ecc_ue)
   );
 
   gpio #(
@@ -487,7 +794,9 @@ module ibex_demo_system #(
   logic [PwmWidth-1:0] tguard_allow;
   assign pwm_o = pwm_raw & ~(HeaterMask & {PwmWidth{~heater_en}}) & tguard_allow;
 
-  watchdog u_wdog (
+  watchdog #(
+    .DefaultTimeout(WdogTimeout)
+  ) u_wdog (
     .clk_i (clk_sys_i),
     .rst_ni(rst_soc_n),
 
@@ -559,6 +868,7 @@ module ibex_demo_system #(
     .device_rdata_o (device_rdata[SysWdt]),
 
     .fault_i(alert_major_internal | alert_major_bus),
+    .pause_i(reload_busy),
     .rst_no (syswdt_rst_n),
     .reset_o(syswdt_reset)
   );
@@ -566,8 +876,71 @@ module ibex_demo_system #(
   logic core_bus_err;
   assign core_bus_err = host_rvalid[CoreD] & host_err[CoreD];
 
+  // QSPI streamer: the loader drives its register port during a reload.
+  logic        ld_q_req, ld_q_we, qspi_rvalid;
+  logic [31:0] ld_q_addr, ld_q_wdata, qspi_rdata;
+  logic        reload_loaded;
+
+  img_loader #(
+    .MemWords(MEM_SIZE / 4)
+  ) u_reload (
+    .clk_i     (clk_sys_i),
+    .rst_ni    (rst_sys_ni),
+    .soc_rst_ni(rst_soc_n),
+    .reset_i   (syswdt_reset),
+    .busy_o    (reload_busy),
+    .loaded_o  (reload_loaded),
+
+    .q_req_o   (ld_q_req),
+    .q_we_o    (ld_q_we),
+    .q_addr_o  (ld_q_addr),
+    .q_wdata_o (ld_q_wdata),
+    .q_rvalid_i(qspi_rvalid),
+    .q_rdata_i (qspi_rdata),
+
+    .m_req_o  (ld_m_req),
+    .m_addr_o (ld_m_addr),
+    .m_wdata_o(ld_m_wdata),
+
+    .reg_req_i   (device_req[Reload]),
+    .reg_addr_i  (device_addr[Reload]),
+    .reg_we_i    (device_we[Reload]),
+    .reg_be_i    (device_be[Reload]),
+    .reg_wdata_i (device_wdata[Reload]),
+    .reg_rvalid_o(device_rvalid[Reload]),
+    .reg_rdata_o (device_rdata[Reload])
+  );
+
+  logic sem_correction, sem_uncorrectable;
+
+  sem_if u_sem (
+    .clk_i (clk_sys_i),
+    .rst_ni(rst_sys_ni),
+
+    .device_req_i   (device_req[Sem]),
+    .device_addr_i  (device_addr[Sem]),
+    .device_we_i    (device_we[Sem]),
+    .device_be_i    (device_be[Sem]),
+    .device_wdata_i (device_wdata[Sem]),
+    .device_rvalid_o(device_rvalid[Sem]),
+    .device_rdata_o (device_rdata[Sem]),
+
+    .status_i         (sem_status_i),
+    .inject_strobe_o  (sem_inject_strobe_o),
+    .inject_address_o (sem_inject_address_o),
+    .monitor_txdata_i (sem_monitor_txdata_i),
+    .monitor_txwrite_i(sem_monitor_txwrite_i),
+    .monitor_txfull_o (sem_monitor_txfull_o),
+    .monitor_rxdata_o (sem_monitor_rxdata_o),
+    .monitor_rxread_i (sem_monitor_rxread_i),
+    .monitor_rxempty_o(sem_monitor_rxempty_o),
+    .correction_o     (sem_correction),
+    .uncorrectable_o  (sem_uncorrectable)
+  );
+
   err_counters #(
-    .Events(8)
+    .Events(13),
+    .Config(32'(HardenConfig))
   ) u_errcnt (
     .clk_i (clk_sys_i),
     .rst_ni(rst_sys_ni),
@@ -580,21 +953,21 @@ module ibex_demo_system #(
     .device_rvalid_o(device_rvalid[Fdir]),
     .device_rdata_o (device_rdata[Fdir]),
 
-    .event_i({1'b0, syswdt_reset, tguard_trip, wdog_expired, core_bus_err,
-              alert_major_bus, alert_major_internal, alert_minor})
+    .event_i({sem_uncorrectable, sem_correction, reload_loaded, tmr_mismatch, ecc_ue, ecc_ce, syswdt_reset, tguard_trip,
+              wdog_expired, core_bus_err, alert_major_bus, alert_major_internal, alert_minor})
   );
 
   qspi_stream u_qspi (
     .clk_i (clk_sys_i),
     .rst_ni(rst_soc_n),
 
-    .device_req_i   (device_req[Qspi]),
-    .device_addr_i  (device_addr[Qspi]),
-    .device_we_i    (device_we[Qspi]),
-    .device_be_i    (device_be[Qspi]),
-    .device_wdata_i (device_wdata[Qspi]),
-    .device_rvalid_o(device_rvalid[Qspi]),
-    .device_rdata_o (device_rdata[Qspi]),
+    .device_req_i   (reload_busy ? ld_q_req   : device_req[Qspi]),
+    .device_addr_i  (reload_busy ? ld_q_addr  : device_addr[Qspi]),
+    .device_we_i    (reload_busy ? ld_q_we    : device_we[Qspi]),
+    .device_be_i    (reload_busy ? 4'hF       : device_be[Qspi]),
+    .device_wdata_i (reload_busy ? ld_q_wdata : device_wdata[Qspi]),
+    .device_rvalid_o(qspi_rvalid),
+    .device_rdata_o (qspi_rdata),
 
     .sck_o  (qspi_sck_o),
     .cs_no  (qspi_cs_no),
@@ -603,7 +976,12 @@ module ibex_demo_system #(
     .dq_i   (qspi_dq_i)
   );
 
-  cam_capture u_cam (
+  assign device_rvalid[Qspi] = qspi_rvalid && !reload_busy;
+  assign device_rdata[Qspi]  = qspi_rdata;
+
+  cam_capture #(
+    .DefaultTimeout(32'(2 * ClockFrequency))
+  ) u_cam (
     .clk_i (clk_sys_i),
     .rst_ni(rst_soc_n),
 
@@ -857,7 +1235,7 @@ module ibex_demo_system #(
       .device_rdata_o(dbg_device_rdata),
 
       // Bus host (for system bus accesses, SBA).
-      .host_req_o    (host_req[DbgHost]),
+      .host_req_o    (host_req_raw[DbgHost]),
       .host_add_o    (host_addr[DbgHost]),
       .host_we_o     (host_we[DbgHost]),
       .host_wdata_o  (host_wdata[DbgHost]),

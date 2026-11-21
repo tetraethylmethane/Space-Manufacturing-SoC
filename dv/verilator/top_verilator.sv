@@ -6,7 +6,7 @@
 module top_verilator #(
   parameter logic [31:0] MemSize    = 128 * 1024,
   parameter logic [31:0] MemStart   = soc_pkg::IRAM_BASE,
-  parameter int unsigned SecureIbex = 0  // 0 or 1, set by FuseSoC
+  parameter int unsigned HardenConfig = 0  // 0-4, set by FuseSoC
 ) (input logic clk_i, rst_ni);
 
   localparam ClockFrequency = 50_000_000;
@@ -92,7 +92,7 @@ module top_verilator #(
     .ClockFrequency ( ClockFrequency      ),
     .BaudRate       ( BaudRate            ),
     .RegFile        ( ibex_pkg::RegFileFF ),
-    .SecureIbex     ( SecureIbex != 0     ),
+    .HardenConfig   ( HardenConfig        ),
     .MemSize        ( MemSize             ),
     .MemStart       ( MemStart            )
   ) u_ibex_demo_system (
@@ -138,7 +138,17 @@ module top_verilator #(
     .cam_pclk_i      (cam_pclk),
     .cam_href_i      (cam_href),
     .cam_vsync_i     (cam_vsync),
-    .cam_d_i         (cam_d)
+    .cam_d_i         (cam_d),
+    // No SEM controller in simulation.
+    .sem_status_i         ('0),
+    .sem_inject_strobe_o  (),
+    .sem_inject_address_o (),
+    .sem_monitor_txdata_i ('0),
+    .sem_monitor_txwrite_i(1'b0),
+    .sem_monitor_txfull_o (),
+    .sem_monitor_rxdata_o (),
+    .sem_monitor_rxread_i (1'b0),
+    .sem_monitor_rxempty_o()
   );
 
   // Virtual UART
@@ -153,7 +163,7 @@ module top_verilator #(
     .rx_i   (uart_sys_tx)
   );
 `ifdef FAULT_INJECT
-  fault_inject #(.SecureIbex(SecureIbex != 0)) u_fault_inject (
+  fault_inject #(.HardenConfig(HardenConfig)) u_fault_inject (
     .clk_i (clk_i),
     .rst_ni(rst_ni)
   );

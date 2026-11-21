@@ -75,10 +75,11 @@ Every window is a power of two and aligned to its size. A device is selected by
 | `0x1000_F000` | 4 KiB | Simulation control (Verilator only) | Populated |
 | `0x1001_0000` | 4 KiB | Error counters / FDIR (WP2) | Populated |
 | `0x1001_1000` | 4 KiB | Heater watchdog (WP2) | Populated |
-| `0x1001_2000` | 4 KiB | Scrubber control (WP2) | Reserved |
-| `0x1001_3000` | 4 KiB | SEM IP interface (WP2) | Reserved |
+| `0x1001_2000` | 4 KiB | Scrubber control (WP2) | Populated |
+| `0x1001_3000` | 4 KiB | SEM IP interface (WP2) | Populated |
 | `0x1001_4000` | 4 KiB | Thermal interlock (WP2) | Populated |
 | `0x1001_5000` | 4 KiB | System watchdog (WP2) | Populated |
+| `0x1001_6000` | 4 KiB | Program reload from flash (WP2) | Populated |
 | `0x1A11_0000` | 64 KiB | Debug module (JTAG) | Populated |
 
 Everything else is unmapped and faults.
@@ -159,12 +160,36 @@ Notes:
   and every block except this one, the error counters and the debug module
   for 16 clocks. An Ibex major alert resets the SoC whether or not it is
   enabled. It stays enabled through its own resets.
-- **Error counters registers:** COUNT *n* at +0x00 + 4*n* for events 0–7
+- **Error counters registers:** COUNT *n* at +0x00 + 4*n* for events 0–12
   (0 Ibex minor alert, 1 Ibex major alert, 2 Ibex bus alert, 3 bus error
   response to the core, 4 heater watchdog expiry, 5 thermal interlock trip,
-  6 system watchdog reset, 7 spare), LEVEL +0x40, SEEN +0x44 (events since the
-  last clear), CLEAR +0x48 (write the key). Counts saturate at 2³² − 1 and
-  survive a system watchdog reset. An input that stays high counts once.
+  6 system watchdog reset, 7 RAM ECC correction, 8 RAM ECC uncorrectable
+  error, 9 triplicated core outvoted, 10 program reloaded, 11 SEM correction,
+  12 SEM uncorrectable error), LEVEL +0x40, SEEN +0x44 (events since the last
+  clear), CLEAR +0x48 (write the key). Counts saturate at 2³² − 1 and survive
+  a system watchdog reset. An input that stays high counts once.
+- **Scrubber registers** (hardened builds; in the baseline they read 0 except
+  STATUS): CTRL +0x00 (bit 0 scrub, reset on; bit 1 LOCK), INTERVAL +0x04
+  (idle clocks between scrub reads, reset 255), ADDR +0x08, PASSES +0x0C,
+  FIXED +0x10 (words corrected and written back), CORRECTED +0x14 (single-bit
+  errors corrected on reads and fetches), UNCORR +0x18, LAST +0x1C (bit 31
+  valid, bit 30 uncorrectable, word index), STATUS +0x20 (bit 0 power-on pass
+  done), and a test hook: INJ_ADDR +0x24, INJ_DATA +0x28, INJ_CHECK +0x2C,
+  INJECT +0x30 (write the key to flip those stored bits). The RAM stores 7
+  check bits per word; a double-bit error is an error response, so the core
+  takes an access fault.
+- **SEM registers:** STATUS +0x00 (the controller's eight status pins),
+  CORRECTIONS +0x04, UNCORR +0x08, HEARTBEATS +0x0C, INJ_LO +0x10, INJ_HI
+  +0x14, INJECT +0x18 (write the key to send INJ_HI:INJ_LO as a command; reads
+  the number sent), MON_TX +0x1C (a byte to the controller's monitor input;
+  reads bit 0 full, bit 1 empty), MON_RX +0x20 (pops a byte from the
+  controller, bit 8 valid).
+- **Program reload registers:** CTRL +0x00 (bit 0 enable, reset on; bit 1
+  LOCK), FLASH_ADDR +0x04 (reset `0x0038_0000`), STATUS +0x08 (bits 2:0 last
+  attempt: 1 loaded, 2 no image, 3 too large, 4 CRC mismatch; bit 8 busy),
+  LOADS +0x0C, WORDS +0x10, CRC +0x14. After each system watchdog reset it
+  keeps the core in reset, loads the image from flash and checks its CRC; the
+  image format is in `rtl/system/img_loader.sv`.
 - **QSPI streamer registers:** CTRL +0x00 (write bit 0 START, bit 1 ABORT;
   read bit 0 BUSY), CMD +0x04 (opcode in bits 7:0, bit 8 send a 24-bit
   address, bit 9 quad data, dummy clocks in 15:12, bytes from TXDATA in
@@ -204,5 +229,6 @@ Notes:
 | 20 Nov 2026 | Heater watchdog populated at its reserved address. | A crash or a hang must not leave a heater on. |
 | 21 Nov 2026 | QSPI weight streamer, camera capture and frame buffer populated at their reserved addresses. | Model weights from flash and the layer image. |
 | 21 Nov 2026 | Error counters populated at their reserved address. Thermal interlock added at `0x1001_4000` and system watchdog at `0x1001_5000`, in unused space after the WP2 block; nothing moves. | Hardware protection that does not depend on firmware, and the event counts the fault-injection campaign reads. |
+| 21 Nov 2026 | Scrubber and SEM interface populated at their reserved addresses; program reload added at `0x1001_6000`. The bus may hold a host's grant for one clock after a partial store to the ECC RAM, and while the RAM's power-on pass or a reload runs; `rvalid` timing is unchanged. | Memory ECC (stores of less than a word are read-modify-write), configuration-memory scrubbing, and recovery from a corrupted RAM image. |
 | 1 Nov 2026 | XADC interface populated at its reserved address. | On-chip temperature and supply readings, needed for the power and thermal measurements. |
 | 1 Nov 2026 | I²C master populated at its reserved address. SPI instance set to mode 0 (it was built as mode 1). | First sensor bus. The SPI block test and its timing fix cover mode 0, but the system used mode 1. |

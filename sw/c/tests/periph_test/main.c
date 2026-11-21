@@ -31,6 +31,7 @@
 #include "protect.h"
 #include "pwm.h"
 #include "qspi.h"
+#include "sem.h"
 #include "spi.h"
 #include "timer.h"
 #include "watchdog.h"
@@ -744,6 +745,105 @@ static void test_errcnt(void) {
   if (failures == before) pass("errcnt");
 }
 
+// -------------------------------------------------------------- ECC RAM ---
+
+// Only in the hardened builds (the scrubber's CTRL reads 0 in the baseline).
+// Bits are flipped in RAM with the scrubber's injection hook.
+static volatile uint32_t ecc_word[4];
+
+static bool wait_reg_above(uint32_t reg, uint32_t value, uint32_t cycles) {
+  uint32_t start = get_mcycle();
+  while (DEV_READ(reg) <= value) {
+    if (get_mcycle() - start > cycles) return false;
+  }
+  return true;
+}
+
+static void test_ecc(void) {
+  if (DEV_READ(SCRUB_BASE + SCRUB_CTRL) == 0) {
+    puts("SKIP ecc (not in this build)\n");
+    return;
+  }
+  int before = failures;
+  if (DEV_READ(SCRUB_BASE + SCRUB_STATUS) != 1) fail("ecc", "power-on pass not done", 0, 1);
+  DEV_WRITE(SCRUB_BASE + SCRUB_CTRL, 0);  // scrubber off while flipping bits
+
+  // A single flipped bit is corrected on the way out and counted.
+  ecc_word[1] = 0x12345678;
+  uint32_t corr0 = DEV_READ(SCRUB_BASE + SCRUB_CORRECTED);
+  uint32_t ce0 = errcnt_read(FDIR_BASE, ERRCNT_ECC_CORRECTED);
+  ecc_inject(SCRUB_BASE, (uint32_t)&ecc_word[1], 1u << 13, 0);
+  if (ecc_word[1] != 0x12345678) fail("ecc", "single flip not corrected", ecc_word[1], 0x12345678);
+  if (DEV_READ(SCRUB_BASE + SCRUB_CORRECTED) != corr0 + 1) {
+    fail("ecc", "correction not counted", DEV_READ(SCRUB_BASE + SCRUB_CORRECTED), corr0 + 1);
+  }
+  if (errcnt_read(FDIR_BASE, ERRCNT_ECC_CORRECTED) <= ce0) fail("ecc", "error counter", 0, 1);
+  // A byte store onto it merges with the corrected word.
+  ((volatile uint8_t *)&ecc_word[1])[0] = 0xAA;
+  if (ecc_word[1] != 0x123456AA) fail("ecc", "byte store onto a flipped word", ecc_word[1], 0x123456AA);
+
+  // The scrubber writes a corrected word back.
+  ecc_word[2] = 0xCAFEF00D;
+  ecc_inject(SCRUB_BASE, (uint32_t)&ecc_word[2], 0, 1u << 3);  // a check bit
+  uint32_t fixed0 = DEV_READ(SCRUB_BASE + SCRUB_FIXED);
+  DEV_WRITE(SCRUB_BASE + SCRUB_INTERVAL, 0);
+  DEV_WRITE(SCRUB_BASE + SCRUB_CTRL, 1);
+  if (!wait_reg_above(SCRUB_BASE + SCRUB_FIXED, fixed0, 2000000)) fail("ecc", "scrubber did not fix the word", 0, 1);
+  if (ecc_word[2] != 0xCAFEF00D) fail("ecc", "scrubbed word", ecc_word[2], 0xCAFEF00D);
+
+  // Two flips: a load gets an access fault, a full store repairs the word.
+  // In configuration 3 the core also checks the bus integrity bits, so the
+  // same load raises a major alert and the system watchdog resets the SoC;
+  // that case is left to the fault-injection campaign.
+  if (DEV_READ(FDIR_BASE + ERRCNT_CONFIG) == 3) {
+    puts("ecc: double flip not tried (bus integrity resets the SoC here)\n");
+  } else {
+    install_exception_handler(0, &bus_fault_handler);
+    bus_faults = 0;
+    uint32_t ue0 = DEV_READ(SCRUB_BASE + SCRUB_UNCORR);
+    ecc_word[3] = 0x0F0F0F0F;
+    ecc_inject(SCRUB_BASE, (uint32_t)&ecc_word[3], 0x00010001, 0);
+    (void)load_word((uint32_t)&ecc_word[3]);
+    if (bus_faults != 1 || bus_fault_cause != 5) fail("ecc", "double flip: load access fault", bus_fault_cause, 5);
+    store_word((uint32_t)&ecc_word[3], 7);
+    if (bus_faults != 1) fail("ecc", "full store onto a double flip faulted", bus_faults, 1);
+    if (ecc_word[3] != 7) fail("ecc", "word not repaired by a full store", ecc_word[3], 7);
+    install_exception_handler(0, &simple_exc_handler);
+    if (DEV_READ(SCRUB_BASE + SCRUB_UNCORR) <= ue0) fail("ecc", "uncorrectable error not counted", 0, 1);
+  }
+
+  DEV_WRITE(SCRUB_BASE + SCRUB_INTERVAL, 255);
+  if (failures == before) pass("ecc");
+}
+
+// ------------------------------------------------------------------ SEM ---
+
+// The SEM controller scrubs the configuration memory on the board. It must
+// reach the observation state and keep its heartbeat going.
+static void test_sem(void) {
+#ifdef PERIPH_TEST_SIM
+  puts("SKIP sem (no SEM controller in simulation)\n");
+#else
+  int before = failures;
+  uint32_t t0 = get_mcycle();
+  while (!(sem_status(SEM_BASE) & SEM_ST_OBSERVATION)) {
+    if (get_mcycle() - t0 > 5u * SYSCLK_FREQ) break;
+  }
+  uint32_t st = sem_status(SEM_BASE);
+  if (!(st & SEM_ST_OBSERVATION)) fail("sem", "not observing after 5 s, status", st, SEM_ST_OBSERVATION);
+  uint32_t hb = DEV_READ(SEM_BASE + SEM_HEARTBEATS);
+  wait_cycles(SYSCLK_FREQ / 100);
+  if (DEV_READ(SEM_BASE + SEM_HEARTBEATS) == hb) fail("sem", "no heartbeat", hb, hb + 1);
+  if (DEV_READ(SEM_BASE + SEM_UNCORR) != 0) fail("sem", "uncorrectable error reported", DEV_READ(SEM_BASE + SEM_UNCORR), 0);
+  puts("sem: status 0x");
+  puthex(st);
+  puts(", corrections ");
+  putdec(DEV_READ(SEM_BASE + SEM_CORRECTIONS));
+  putchar('\n');
+  if (failures == before) pass("sem");
+#endif
+}
+
 // ------------------------------------------------------ system watchdog ---
 
 // The last test, run only when everything before it passed, because it ends
@@ -796,9 +896,20 @@ static bool test_syswdt_restarted(uint32_t cause) {
     if (errcnt_read(FDIR_BASE, ERRCNT_WDOG_EXPIRY) != 2) {
       fail("syswdt", "error counts lost", errcnt_read(FDIR_BASE, ERRCNT_WDOG_EXPIRY), 2);
     }
-    if (errcnt_read(FDIR_BASE, ERRCNT_BUS_ERROR) != 2) {
+    if (errcnt_read(FDIR_BASE, ERRCNT_BUS_ERROR) < 2) {
       fail("syswdt", "error counts lost", errcnt_read(FDIR_BASE, ERRCNT_BUS_ERROR), 2);
     }
+    // The image loader ran after the reset. With no image in flash (the
+    // simulation, and a board whose flash holds only the bitstream) it says so
+    // and leaves the RAM alone.
+    uint32_t rs = DEV_READ(RELOAD_BASE + RELOAD_STATUS) & 7;
+    puts("syswdt: reload status ");
+    putdec(rs);
+    putchar('\n');
+    if (rs == RELOAD_NONE) fail("syswdt", "image loader did not run", rs, RELOAD_NO_IMAGE);
+#ifdef PERIPH_TEST_SIM
+    if (rs != RELOAD_NO_IMAGE) fail("syswdt", "reload status", rs, RELOAD_NO_IMAGE);
+#endif
     syswdt_clear_cause(SYSWDT_BASE);
     if (syswdt_cause(SYSWDT_BASE) != 0) fail("syswdt", "cause not cleared", syswdt_cause(SYSWDT_BASE), 0);
     if (failures) return true;
@@ -838,6 +949,8 @@ int main(void) {
     test_qspi();
     test_camera();
     test_errcnt();
+    test_ecc();
+    test_sem();
     if (!failures) test_syswdt_start();  // does not return unless it fails
   }
   puts(failures ? "periph_test: FAILED\n" : "periph_test: ALL PASS\n");

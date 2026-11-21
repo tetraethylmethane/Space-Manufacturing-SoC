@@ -29,6 +29,9 @@ Needs Verilator 5 (uses `--binary --timing`). Takes about a minute.
 | Thermal interlock | Against a reference model, on every clock: ALLOW and each channel's trip. Guarded heaters off until armed, readings recorded but never tripping while disarmed; FILTER, STALE, LO and HI locked once armed; FILTER − 1 bad samples then a good one do not trip, FILTER do; high and low sides; a trip blocks only that channel's heaters, the die channel blocks all; samples from other XADC registers ignored; a clear is refused while the reading is out of range or stale and with a wrong key; a stale channel trips while the others are sampled; 20,000 random samples, gaps and clears |
 | System watchdog | Disabled: no timeout and bad kicks ignored; a fault resets the SoC even when disabled; every reset holds the SoC for exactly 16 clocks; TIMEOUT and ENABLE locked once enabled; the timeout reset starts exactly TIMEOUT + 1 clocks after the last kick; a bad kick resets on the next clock; still enabled after its own reset; writes and faults during a reset neither start another nor stretch it; CAUSE for each reason and its clear; an instance built without fault reset ignores faults; 400 random kicks, bad kicks, faults and missed deadlines |
 | Error counters | Against a model, on every clock: each count. One count per rising edge, so a held input counts once; inputs one clock apart count separately; writes to counters and a wrong key change nothing; the key clears every count; an event in the same clock as the clear is kept; 4-bit counters saturate; 30,000 clocks of random inputs and reads |
+| ECC RAM | A 256-word RAM against a model that tracks each word's value and which stored bits are flipped: the power-on pass encodes whatever the RAM holds and holds the bus meanwhile; reads, full writes and every byte mask; single flips in data or check bits corrected on both ports, with the check bits passed on corrected too; a partial store onto a flipped word merges with the corrected word; double flips give an error on reads and fetches, a partial store onto one is refused, a full store repairs it; the scrubber fixes every single-flip word within a pass, including with the bus busy half the time, leaves double flips alone, yields to the bus and follows INTERVAL; the injection hook; LOCK; back-to-back requests with the hold clock after each partial store; 40,000 random operations with flips appearing at random |
+| Program reload | The real QSPI streamer and flash model, with images laid over the flash contents: no reload at power-on or while disabled; no image, too large and empty refused without writing; a good image written word for word, counted, CRC reported; a bad CRC flagged; a full-size image at another flash offset; busy from the reset until the image is in; LOCK |
+| SEM interface | The testbench plays the controller: status pins mirrored; corrections, uncorrectable errors and heartbeats counted once per edge; an injection command goes out with a one-clock strobe, only with the key; monitor bytes both ways in order, dropped when full; 20,000 random transfers |
 | Watchdog | Heaters held off at reset and while disabled, whatever is written; heater enable equals "enabled and not expired" on every clock; ENABLE and TIMEOUT locked once enabled; kicks every 100 clocks keep it armed; without kicks it expires exactly TIMEOUT + 1 clocks after the last one; a kick does not re-arm it, a wrong clear value does not, the key does; a wrong kick expires it on the next clock; the expiry count, counting once per expiry and saturating |
 
 ## 2. Peripheral test in simulation
@@ -62,6 +65,8 @@ The UART log (`~/space-am-soc-sim/run/uart0.log`) ends with
 | QSPI | Flash ID; 256 bytes by fast read at two clock rates match each other and the model; a quad read matches them and its time is printed (about 2,300 cycles) |
 | Camera | A 32 × 8 frame captured cleanly, every pixel matching the model's pattern |
 | Error counters | Heater watchdog expiries (2) and interlock trips counted; a load from an unmapped address and a store to the frame buffer each raise an access fault and count one bus error; no Ibex alert; a clear without the key ignored |
+| ECC | Hardened builds only (`SKIP ecc` in the baseline). With the injection hook: a single flipped data bit read back corrected and counted; a byte store onto it merges; a flipped check bit fixed by the scrubber; a double flip gives a load access fault, and a full store repairs the word |
+| SEM | Board only (`SKIP sem` in simulation): the controller reaches observation within 5 s, its heartbeat runs, no uncorrectable error |
 | System watchdog | Runs last. It times out and resets the SoC; the program restarts and finds CAUSE = timeout, one reset, the interlock and heater watchdog reset, the error counts kept, the watchdog still enabled; then a bad kick resets it again and CAUSE = bad kick |
 
 ## 3. On the board
@@ -115,22 +120,42 @@ reset. Expected:
 The PWM measurement is skipped on the board because the GPIO inputs are the
 switches there.
 
+## Hardening configurations
+
+`HardenConfig` (0–4) selects what is hardened; see
+`rtl/system/ibex_demo_system.sv` and `results/README.md`. The `sim_fi`
+target takes it as a FuseSoC parameter, so each configuration has its own
+simulator, and `periph_test_sim` must report ALL PASS on every one:
+
+```bash
+for c in 0 1 2 3 4; do
+  fusesoc --cores-root=. run --build-root=$HOME/space-am-soc-c$c --target=sim_fi \
+    --tool=verilator --setup --build lowrisc:ibex:demo_system --HardenConfig=$c
+done
+```
+
+## Program reload
+
+`util/run_reload_test.sh [simulator]` puts `reload_test`'s own image in the
+simulated flash, and the program damages its RAM image, has the system
+watchdog reset the SoC, and checks that the loader put it back. It ends with
+`PASS reload`.
+
 ## Fault injection
 
 `util/fault_campaign.py` flips one bit per run in the Verilator model while
 the core runs `sw/c/tests/fi_workload`, and sorts each run by what happened:
-masked, silent data corruption, alert, watchdog reset, trap, corrupted
-report, or hang. Targets are the register file, the ID-stage instruction
-register and PC, and the workload's data in RAM. The simulator is the
-`sim_fi` target, built once per configuration:
+masked, corrected, silent data corruption, alert, watchdog reset, trap,
+corrupted report, or hang. Targets are the register file, the ID-stage
+instruction register and PC, and the workload's data in RAM. The bit flips on
+the falling clock edge, between two loads of the target, so the flop keeps
+the wrong value until it next loads. The program's image goes in the
+simulated flash (`--no-image` leaves it out), so a fault reset reloads it.
+The simulator is the `sim_fi` target, one per configuration (see Hardening
+configurations above):
 
 ```bash
-for s in 0 1; do
-  fusesoc --cores-root=. run --build-root=$HOME/space-am-soc-fi$s --target=sim_fi \
-    --tool=verilator --setup --build lowrisc:ibex:demo_system --SecureIbex=$s
-done
-python3 util/fault_campaign.py --sim $HOME/space-am-soc-fi0/sim_fi-verilator/Vtop_verilator \
-  --label C0 --runs 300 --out results/fault_injection/fi_C0.csv
+python3 util/fault_campaign.py --sim $HOME/space-am-soc-c0/sim_fi-verilator/Vtop_verilator   --label C0 --runs 300 --seed 1 --out results/fault_injection/fi_C0.csv
 ```
 
 The same seed gives the same faults, so two configurations can be compared

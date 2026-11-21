@@ -3,12 +3,15 @@
 // A fixed compute kernel (integer matrix multiply, insertion sort and CRC-32
 // over data in RAM, several rounds) ends with one line,
 //   FI: RESULT <signature> ALERTS <minor> <major> <bus> <bus errors>
+//       <ECC corrected> <ECC uncorrectable> <TMR mismatches> <reloads>
 // that the campaign compares with a run without a fault. The system watchdog
-// is enabled, so a hang ends in a reset; after any reset by it the program
+// is enabled, so a hang ends in a reset. After a reset by it the program
 // prints
-//   FI: RESET <cause> ALERTS ...
-// instead, and an exception prints
+//   FI: RESET <cause>
+// and runs the kernel again from the start, so the final RESULT shows
+// whether it recovered. An exception prints
 //   FI: TRAP <mcause> ALERTS ...
+// and stops.
 // Output goes through the simulator control block, not the UART, so a run
 // takes a few hundred thousand cycles.
 #include <stdint.h>
@@ -34,6 +37,10 @@ static void report(void) {
   puthex(errcnt_read(FDIR_BASE, ERRCNT_ALERT_BUS));
   putchar(' ');
   puthex(errcnt_read(FDIR_BASE, ERRCNT_BUS_ERROR));
+  for (int n = ERRCNT_ECC_CORRECTED; n <= ERRCNT_RELOAD; n++) {
+    putchar(' ');
+    puthex(errcnt_read(FDIR_BASE, n));
+  }
   putchar('\n');
   sim_halt();
   while (1) {
@@ -61,10 +68,12 @@ int main(void) {
   if (cause != SYSWDT_CAUSE_NONE) {
     puts("FI: RESET ");
     puthex(cause);
-    report();
+    putchar('\n');
+    syswdt_clear_cause(SYSWDT_BASE);
   }
   install_exception_handler(0, &fi_trap);
-  syswdt_start(SYSWDT_BASE, WDT_TIMEOUT);
+  syswdt_start(SYSWDT_BASE, WDT_TIMEOUT);  // ignored if already enabled
+  syswdt_kick(SYSWDT_BASE);
 
   uint32_t seed = 12345, sig = 0xFFFFFFFFu;
   for (int r = 0; r < ROUNDS; r++) {

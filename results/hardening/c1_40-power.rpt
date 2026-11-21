@@ -1,0 +1,165 @@
+Copyright 1986-2022 Xilinx, Inc. All Rights Reserved. Copyright 2022-2025 Advanced Micro Devices, Inc. All Rights Reserved.
+-------------------------------------------------------------------------------------------------------------------------------------------------
+| Grade            : commercial
+| Process          : typical
+| Characterization : Production
+-------------------------------------------------------------------------------------------------------------------------------------------------
+
+Power Report
+
+Table of Contents
+-----------------
+1. Summary
+1.1 On-Chip Components
+1.2 Power Supply Summary
+1.3 Confidence Level
+2. Settings
+2.1 Environment
+2.2 Clock Constraints
+3. Detailed Reports
+3.1 By Hierarchy
+
+1. Summary
+----------
+
++--------------------------+--------------+
+| Total On-Chip Power (W)  | 0.315        |
+| Power Budget Margin (W)  | NA           |
+| Dynamic (W)              | 0.240        |
+| Effective TJA (C/W)      | 4.9          |
+| Max Ambient (C)          | 83.4         |
+| Junction Temperature (C) | 26.6         |
+| Confidence Level         | Low          |
+| Setting File             | ---          |
+| Simulation Activity File | ---          |
++--------------------------+--------------+
+* Specify Design Power Budget using, set_operating_conditions -design_power_budget <value in Watts>
+
+
+1.1 On-Chip Components
+----------------------
+
++--------------------------+-----------+----------+-----------+-----------------+
+| On-Chip                  | Power (W) | Used     | Available | Utilization (%) |
++--------------------------+-----------+----------+-----------+-----------------+
+| Clocks                   |     0.015 |        5 |       --- |             --- |
+| Slice Logic              |     0.014 |    33613 |       --- |             --- |
+|   LUT as Logic           |     0.013 |    15480 |     32600 |           47.48 |
+|   CARRY4                 |    <0.001 |      714 |      8150 |            8.76 |
+|   Register               |    <0.001 |    12569 |     65200 |           19.28 |
+|   LUT as Distributed RAM |    <0.001 |      186 |      9600 |            1.94 |
+|   F7/F8 Muxes            |    <0.001 |      760 |     32600 |            2.33 |
+|   BUFG                   |    <0.001 |        1 |        32 |            3.13 |
+|   Others                 |     0.000 |      289 |       --- |             --- |
+| Signals                  |     0.020 |    29053 |       --- |             --- |
+| Block RAM                |     0.065 |     59.5 |        75 |           79.33 |
+| PLL                      |     0.121 |        1 |         5 |           20.00 |
+| DSPs                     |     0.002 |       11 |       120 |            9.17 |
+| I/O                      |     0.002 |       97 |       210 |           46.19 |
+| XADC                     |    <0.001 |        1 |       --- |             --- |
+| Static Power             |     0.075 |          |           |                 |
+| Total                    |     0.315 |          |           |                 |
++--------------------------+-----------+----------+-----------+-----------------+
+
+
+1.2 Power Supply Summary
+------------------------
+
++-----------+-------------+-----------+-------------+------------+-------------+-------------+------------+
+| Source    | Voltage (V) | Total (A) | Dynamic (A) | Static (A) | Powerup (A) | Budget (A)  | Margin (A) |
++-----------+-------------+-----------+-------------+------------+-------------+-------------+------------+
+| Vccint    |       1.000 |     0.135 |       0.124 |      0.011 |       NA    | Unspecified | NA         |
+| Vccaux    |       1.800 |     0.073 |       0.060 |      0.013 |       NA    | Unspecified | NA         |
+| Vcco33    |       3.300 |     0.002 |       0.001 |      0.001 |       NA    | Unspecified | NA         |
+| Vcco25    |       2.500 |     0.000 |       0.000 |      0.000 |       NA    | Unspecified | NA         |
+| Vcco18    |       1.800 |     0.000 |       0.000 |      0.000 |       NA    | Unspecified | NA         |
+| Vcco15    |       1.500 |     0.000 |       0.000 |      0.000 |       NA    | Unspecified | NA         |
+| Vcco135   |       1.350 |     0.000 |       0.000 |      0.000 |       NA    | Unspecified | NA         |
+| Vcco12    |       1.200 |     0.000 |       0.000 |      0.000 |       NA    | Unspecified | NA         |
+| Vccaux_io |       1.800 |     0.000 |       0.000 |      0.000 |       NA    | Unspecified | NA         |
+| Vccbram   |       1.000 |     0.007 |       0.005 |      0.002 |       NA    | Unspecified | NA         |
+| Vccadc    |       1.800 |     0.020 |       0.000 |      0.020 |       NA    | Unspecified | NA         |
++-----------+-------------+-----------+-------------+------------+-------------+-------------+------------+
+
+
+1.3 Confidence Level
+--------------------
+
++-----------------------------+------------+--------------------------------------------------------+------------------------------------------------------------------------------------------------------------+
+| User Input Data             | Confidence | Details                                                | Action                                                                                                     |
++-----------------------------+------------+--------------------------------------------------------+------------------------------------------------------------------------------------------------------------+
+| Clock nodes activity        | High       | User specified more than 95% of clocks                 |                                                                                                            |
+| I/O nodes activity          | Low        | More than 75% of inputs are missing user specification | Provide missing input activity with simulation results or by editing the "By Resource Type -> I/Os" view   |
+| Internal nodes activity     | Medium     | User specified less than 25% of internal nodes         | Provide missing internal nodes activity with simulation results or by editing the "By Resource Type" views |
+|                             |            |                                                        |                                                                                                            |
+| Overall confidence level    | Low        |                                                        |                                                                                                            |
++-----------------------------+------------+--------------------------------------------------------+------------------------------------------------------------------------------------------------------------+
+
+
+2. Settings
+-----------
+
+2.1 Environment
+---------------
+
++-----------------------+--------------------------+
+| Ambient Temp (C)      | 25.0                     |
+| ThetaJA (C/W)         | 4.9                      |
+| Airflow (LFM)         | 250                      |
+| Heat Sink             | medium (Medium Profile)  |
+| ThetaSA (C/W)         | 4.6                      |
+| Board Selection       | medium (10"x10")         |
+| # of Board Layers     | 12to15 (12 to 15 Layers) |
+| Board Temperature (C) | 25.0                     |
++-----------------------+--------------------------+
+
+
+2.2 Clock Constraints
+---------------------
+
++--------------+---------------------+-----------------+
+| Clock        | Domain              | Constraint (ns) |
++--------------+---------------------+-----------------+
+| clk_50_unbuf | clkgen/clk_50_unbuf |            25.0 |
+| clk_fb_unbuf | clkgen/clk_fb_unbuf |            10.0 |
+| gclk         | IO_CLK              |            10.0 |
++--------------+---------------------+-----------------+
+
+
+3. Detailed Reports
+-------------------
+
+3.1 By Hierarchy
+----------------
+
++----------------------------------------+-----------+
+| Name                                   | Power (W) |
++----------------------------------------+-----------+
+| top_boolean                            |     0.240 |
+|   clkgen                               |     0.122 |
+|   u_ibex_demo_system                   |     0.111 |
+|     gen_dm_top.u_dm_top                |     0.002 |
+|       i_dm_csrs                        |     0.001 |
+|     u_bus                              |     0.002 |
+|     u_errcnt                           |     0.001 |
+|     u_motion                           |     0.006 |
+|     u_pwm                              |     0.003 |
+|     u_qspi                             |     0.002 |
+|     u_ram                              |     0.070 |
+|       g_check.u_check                  |     0.012 |
+|       u_dec_a                          |     0.002 |
+|       u_ram                            |     0.053 |
+|     u_spi                              |     0.001 |
+|       u_tx_fifo                        |     0.001 |
+|     u_top                              |     0.014 |
+|       gen_regfile_fpga.register_file_i |     0.002 |
+|       u_ibex_core                      |     0.012 |
+|     u_uart                             |     0.002 |
+|       u_rx_fifo                        |     0.001 |
+|       u_tx_fifo                        |     0.001 |
+|   u_sem                                |     0.005 |
+|     u_sem                              |     0.005 |
+|       inst                             |     0.005 |
++----------------------------------------+-----------+
+
+

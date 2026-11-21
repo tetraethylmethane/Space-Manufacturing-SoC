@@ -39,6 +39,7 @@ module ibex_core import ibex_pkg::*; #(
   parameter lfsr_seed_t             RndCnstLfsrSeed  = RndCnstLfsrSeedDefault,
   parameter lfsr_perm_t             RndCnstLfsrPerm  = RndCnstLfsrPermDefault,
   parameter bit                     SecureIbex       = 1'b0,
+  parameter bit                     ShadowCSR        = 1'b0,
   parameter bit                     DummyInstructions= 1'b0,
   parameter bit                     RegFileECC       = 1'b0,
   parameter int unsigned            RegFileDataWidth = 32,
@@ -173,7 +174,6 @@ module ibex_core import ibex_pkg::*; #(
   // SEC_CM: CORE.DATA_REG_SW.SCA
   localparam bit          DataIndTiming     = SecureIbex;
   localparam bit          PCIncrCheck       = SecureIbex;
-  localparam bit          ShadowCSR         = 1'b0;
 
   // IF/ID signals
   logic        dummy_instr_id;

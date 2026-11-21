@@ -11,7 +11,7 @@ import os
 import re
 import sys
 
-BLOCKS = ['u_top', 'u_ibex_core', 'u_ibex_lockstep', 'register_file_i', 'u_ram', 'u_bus',
+BLOCKS = ['u_top', 'g_tmr.u_top_b', 'g_tmr.u_top_c', 'u_ibex_core', 'u_ibex_lockstep', 'register_file_i', 'u_ram', 'u_bus',
           'u_tguard', 'u_syswdt', 'u_errcnt', 'u_wdog', 'u_qspi', 'u_cam', 'u_motion',
           'u_pwm', 'u_spi', 'u_i2c', 'u_uart', 'u_xadc', 'u_gpio', 'u_timer', 'gen_dm_top.u_dm_top']
 
@@ -40,10 +40,12 @@ def read(d):
     wns = re.search(r'WNS\(ns\).*?\n[-\s]+\n\s*(-?[\d.]+)', t, re.S)
     pw = re.search(r'Total On-Chip Power \(W\)\s*\|\s*([\d.]+)', p)
     wns = float(wns.group(1)) if wns else None
+    per = re.search(r'period=([0-9.]+)ns', t)
+    period = float(per.group(1)) if per else 20.0
     return {
         'luts': total(u, 'Slice LUTs'), 'ffs': total(u, 'Slice Registers'),
         'bram': total(u, 'Block RAM Tile'), 'dsp': total(u, 'DSPs'),
-        'wns': wns, 'fmax': 1000 / (20 - wns) if wns is not None else None,
+        'wns': wns, 'fmax': 1000 / (period - wns) if wns is not None else None, 'period': period,
         'power': float(pw.group(1)) if pw else None, 'hier': h,
     }
 
@@ -57,7 +59,7 @@ def main():
     print('| | ' + ' | '.join(names) + ' |')
     print('|---|' + '---|' * len(names))
     for key, label, fmt in [('luts', 'LUTs', '{:,}'), ('ffs', 'FFs', '{:,}'), ('bram', 'BRAM tiles', '{}'),
-                            ('dsp', 'DSPs', '{}'), ('wns', 'WNS at 50 MHz (ns)', '{:.3f}'),
+                            ('dsp', 'DSPs', '{}'), ('period', 'Clock period (ns)', '{:.1f}'), ('wns', 'WNS (ns)', '{:.3f}'),
                             ('fmax', 'Fmax estimate (MHz)', '{:.1f}'), ('power', 'On-chip power (W)', '{:.3f}')]:
         print(f'| {label} | ' + ' | '.join(fmt.format(b[key]) if b[key] is not None else '—' for b in builds) + ' |')
     print()

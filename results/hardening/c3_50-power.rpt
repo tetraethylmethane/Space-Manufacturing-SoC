@@ -1,11 +1,5 @@
 Copyright 1986-2022 Xilinx, Inc. All Rights Reserved. Copyright 2022-2025 Advanced Micro Devices, Inc. All Rights Reserved.
 -------------------------------------------------------------------------------------------------------------------------------------------------
-| Tool Version     : Vivado v.2025.1 (win64) Build 6140274 Thu May 22 00:12:29 MDT 2025
-| Date             : Sat Nov 21 11:24:20 2026
-| Command          : report_power -file power.rpt
-| Design           : top_boolean
-| Device           : xc7s50csga324-1
-| Design State     : routed
 | Grade            : commercial
 | Process          : typical
 | Characterization : Production
@@ -29,18 +23,15 @@ Table of Contents
 ----------
 
 +--------------------------+--------------+
-| Total On-Chip Power (W)  | 0.304        |
-| Design Power Budget (W)  | Unspecified* |
+| Total On-Chip Power (W)  | 0.361        |
 | Power Budget Margin (W)  | NA           |
-| Dynamic (W)              | 0.230        |
-| Device Static (W)        | 0.075        |
+| Dynamic (W)              | 0.286        |
 | Effective TJA (C/W)      | 4.9          |
-| Max Ambient (C)          | 83.5         |
-| Junction Temperature (C) | 26.5         |
+| Max Ambient (C)          | 83.2         |
+| Junction Temperature (C) | 26.8         |
 | Confidence Level         | Low          |
 | Setting File             | ---          |
 | Simulation Activity File | ---          |
-| Design Nets Matched      | NA           |
 +--------------------------+--------------+
 * Specify Design Power Budget using, set_operating_conditions -design_power_budget <value in Watts>
 
@@ -51,23 +42,24 @@ Table of Contents
 +--------------------------+-----------+----------+-----------+-----------------+
 | On-Chip                  | Power (W) | Used     | Available | Utilization (%) |
 +--------------------------+-----------+----------+-----------+-----------------+
-| Clocks                   |     0.015 |        5 |       --- |             --- |
-| Slice Logic              |     0.011 |    24443 |       --- |             --- |
-|   LUT as Logic           |     0.010 |    11258 |     32600 |           34.53 |
-|   CARRY4                 |    <0.001 |      517 |      8150 |            6.34 |
-|   Register               |    <0.001 |     9616 |     65200 |           14.75 |
-|   LUT as Distributed RAM |    <0.001 |      204 |      9600 |            2.13 |
-|   F7/F8 Muxes            |    <0.001 |      789 |     32600 |            2.42 |
+| Clocks                   |     0.021 |        5 |       --- |             --- |
+| Slice Logic              |     0.020 |    41648 |       --- |             --- |
+|   LUT as Logic           |     0.019 |    19737 |     32600 |           60.54 |
+|   CARRY4                 |     0.001 |      874 |      8150 |           10.72 |
+|   Register               |    <0.001 |    15466 |     65200 |           23.72 |
+|   LUT as Distributed RAM |    <0.001 |      186 |      9600 |            1.94 |
+|   F7/F8 Muxes            |    <0.001 |      826 |     32600 |            2.53 |
+|   LUT as Shift Register  |    <0.001 |      164 |      9600 |            1.71 |
 |   BUFG                   |    <0.001 |        1 |        32 |            3.13 |
-|   Others                 |     0.000 |      168 |       --- |             --- |
-| Signals                  |     0.014 |    20276 |       --- |             --- |
-| Block RAM                |     0.063 |       51 |        75 |           68.00 |
+|   Others                 |     0.000 |      349 |       --- |             --- |
+| Signals                  |     0.035 |    36430 |       --- |             --- |
+| Block RAM                |     0.081 |     59.5 |        75 |           79.33 |
 | PLL                      |     0.121 |        1 |         5 |           20.00 |
-| DSPs                     |     0.002 |       11 |       120 |            9.17 |
+| DSPs                     |     0.004 |       21 |       120 |           17.50 |
 | I/O                      |     0.002 |       97 |       210 |           46.19 |
 | XADC                     |    <0.001 |        1 |       --- |             --- |
 | Static Power             |     0.075 |          |           |                 |
-| Total                    |     0.304 |          |           |                 |
+| Total                    |     0.361 |          |           |                 |
 +--------------------------+-----------+----------+-----------+-----------------+
 
 
@@ -77,7 +69,7 @@ Table of Contents
 +-----------+-------------+-----------+-------------+------------+-------------+-------------+------------+
 | Source    | Voltage (V) | Total (A) | Dynamic (A) | Static (A) | Powerup (A) | Budget (A)  | Margin (A) |
 +-----------+-------------+-----------+-------------+------------+-------------+-------------+------------+
-| Vccint    |       1.000 |     0.124 |       0.113 |      0.011 |       NA    | Unspecified | NA         |
+| Vccint    |       1.000 |     0.180 |       0.168 |      0.011 |       NA    | Unspecified | NA         |
 | Vccaux    |       1.800 |     0.073 |       0.060 |      0.013 |       NA    | Unspecified | NA         |
 | Vcco33    |       3.300 |     0.002 |       0.001 |      0.001 |       NA    | Unspecified | NA         |
 | Vcco25    |       2.500 |     0.000 |       0.000 |      0.000 |       NA    | Unspecified | NA         |
@@ -86,7 +78,7 @@ Table of Contents
 | Vcco135   |       1.350 |     0.000 |       0.000 |      0.000 |       NA    | Unspecified | NA         |
 | Vcco12    |       1.200 |     0.000 |       0.000 |      0.000 |       NA    | Unspecified | NA         |
 | Vccaux_io |       1.800 |     0.000 |       0.000 |      0.000 |       NA    | Unspecified | NA         |
-| Vccbram   |       1.000 |     0.007 |       0.005 |      0.001 |       NA    | Unspecified | NA         |
+| Vccbram   |       1.000 |     0.008 |       0.007 |      0.002 |       NA    | Unspecified | NA         |
 | Vccadc    |       1.800 |     0.020 |       0.000 |      0.020 |       NA    | Unspecified | NA         |
 +-----------+-------------+-----------+-------------+------------+-------------+-------------+------------+
 
@@ -97,11 +89,9 @@ Table of Contents
 +-----------------------------+------------+--------------------------------------------------------+------------------------------------------------------------------------------------------------------------+
 | User Input Data             | Confidence | Details                                                | Action                                                                                                     |
 +-----------------------------+------------+--------------------------------------------------------+------------------------------------------------------------------------------------------------------------+
-| Design implementation state | High       | Design is routed                                       |                                                                                                            |
 | Clock nodes activity        | High       | User specified more than 95% of clocks                 |                                                                                                            |
 | I/O nodes activity          | Low        | More than 75% of inputs are missing user specification | Provide missing input activity with simulation results or by editing the "By Resource Type -> I/Os" view   |
 | Internal nodes activity     | Medium     | User specified less than 25% of internal nodes         | Provide missing internal nodes activity with simulation results or by editing the "By Resource Type" views |
-| Device models               | High       | Device models are Production                           |                                                                                                            |
 |                             |            |                                                        |                                                                                                            |
 | Overall confidence level    | Low        |                                                        |                                                                                                            |
 +-----------------------------+------------+--------------------------------------------------------+------------------------------------------------------------------------------------------------------------+
@@ -143,29 +133,38 @@ Table of Contents
 3.1 By Hierarchy
 ----------------
 
-+-------------------------+-----------+
-| Name                    | Power (W) |
-+-------------------------+-----------+
-| top_boolean             |     0.230 |
-|   clkgen                |     0.122 |
-|   u_ibex_demo_system    |     0.105 |
-|     gen_dm_top.u_dm_top |     0.002 |
-|       i_dm_csrs         |     0.001 |
-|     u_bus               |     0.002 |
-|     u_cam               |     0.001 |
-|     u_motion            |     0.007 |
-|     u_pwm               |     0.003 |
-|     u_qspi              |     0.002 |
-|     u_ram               |     0.064 |
-|       u_ram             |     0.064 |
-|     u_spi               |     0.002 |
-|       u_tx_fifo         |     0.001 |
-|     u_tguard            |     0.001 |
-|     u_top               |     0.012 |
-|       u_ibex_core       |     0.012 |
-|     u_uart              |     0.003 |
-|       u_rx_fifo         |     0.001 |
-|       u_tx_fifo         |     0.001 |
-+-------------------------+-----------+
++----------------------------------------+-----------+
+| Name                                   | Power (W) |
++----------------------------------------+-----------+
+| top_boolean                            |     0.286 |
+|   clkgen                               |     0.122 |
+|   u_ibex_demo_system                   |     0.156 |
+|     gen_dm_top.u_dm_top                |     0.002 |
+|       i_dm_csrs                        |     0.001 |
+|     u_bus                              |     0.003 |
+|     u_cam                              |     0.001 |
+|     u_errcnt                           |     0.002 |
+|     u_motion                           |     0.007 |
+|     u_pwm                              |     0.004 |
+|     u_qspi                             |     0.002 |
+|     u_ram                              |     0.089 |
+|       g_check.u_check                  |     0.015 |
+|       u_dec_a                          |     0.003 |
+|       u_ram                            |     0.066 |
+|     u_reload                           |     0.001 |
+|     u_spi                              |     0.002 |
+|       u_tx_fifo                        |     0.001 |
+|     u_tguard                           |     0.001 |
+|     u_top                              |     0.030 |
+|       gen_lockstep.u_ibex_lockstep     |     0.012 |
+|       gen_regfile_fpga.register_file_i |     0.002 |
+|       u_ibex_core                      |     0.017 |
+|     u_uart                             |     0.003 |
+|       u_rx_fifo                        |     0.001 |
+|       u_tx_fifo                        |     0.001 |
+|   u_sem                                |     0.006 |
+|     u_sem                              |     0.006 |
+|       inst                             |     0.006 |
++----------------------------------------+-----------+
 
 

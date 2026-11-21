@@ -26,7 +26,11 @@
 
 #define LCD_SPI SPI_FROM_BASE_ADDR(SPI0_BASE)
 
+// The system clock; the hardened board builds run at 40 MHz (cmake
+// -DSYSCLK_FREQ=40000000).
+#ifndef SYSCLK_FREQ
 #define SYSCLK_FREQ 50000000
+#endif
 
 /**
  * Writes character to default UART. Signature matches c stdlib function

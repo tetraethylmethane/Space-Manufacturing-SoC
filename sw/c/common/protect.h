@@ -77,6 +77,7 @@ static inline void syswdt_clear_cause(uint32_t base) { DEV_WRITE(base + SYSWDT_C
 #define ERRCNT_LEVEL 0x40
 #define ERRCNT_SEEN 0x44
 #define ERRCNT_CLEAR 0x48
+#define ERRCNT_CONFIG 0x4C  // hardening configuration 0-4
 
 #define ERRCNT_ALERT_MINOR 0
 #define ERRCNT_ALERT_MAJOR 1
@@ -85,10 +86,56 @@ static inline void syswdt_clear_cause(uint32_t base) { DEV_WRITE(base + SYSWDT_C
 #define ERRCNT_WDOG_EXPIRY 4
 #define ERRCNT_TGUARD_TRIP 5
 #define ERRCNT_SYSWDT_RESET 6
-#define ERRCNT_EVENTS 8
+#define ERRCNT_ECC_CORRECTED 7
+#define ERRCNT_ECC_UNCORRECTABLE 8
+#define ERRCNT_TMR_MISMATCH 9
+#define ERRCNT_RELOAD 10
+#define ERRCNT_SEM_CORRECTION 11
+#define ERRCNT_SEM_UNCORRECTABLE 12
+#define ERRCNT_EVENTS 13
 
 static inline uint32_t errcnt_read(uint32_t base, int n) { return DEV_READ(base + ERRCNT_COUNT(n)); }
 
 static inline void errcnt_clear(uint32_t base) { DEV_WRITE(base + ERRCNT_CLEAR, PROTECT_KEY); }
+
+// ECC RAM and scrubber (rtl/system/ram_ecc.sv). Only in the hardened builds;
+// in the baseline every register reads 0 except STATUS (1).
+#define SCRUB_CTRL 0x00
+#define SCRUB_INTERVAL 0x04
+#define SCRUB_ADDR 0x08
+#define SCRUB_PASSES 0x0C
+#define SCRUB_FIXED 0x10
+#define SCRUB_CORRECTED 0x14
+#define SCRUB_UNCORR 0x18
+#define SCRUB_LAST 0x1C
+#define SCRUB_STATUS 0x20
+#define SCRUB_INJ_ADDR 0x24
+#define SCRUB_INJ_DATA 0x28
+#define SCRUB_INJ_CHECK 0x2C
+#define SCRUB_INJECT 0x30
+
+// Flip stored bits of the RAM word at addr (test only).
+static inline void ecc_inject(uint32_t base, uint32_t addr, uint32_t data_bits, uint32_t check_bits) {
+  DEV_WRITE(base + SCRUB_INJ_ADDR, (addr & 0x1FFFF) >> 2);
+  DEV_WRITE(base + SCRUB_INJ_DATA, data_bits);
+  DEV_WRITE(base + SCRUB_INJ_CHECK, check_bits);
+  DEV_WRITE(base + SCRUB_INJECT, PROTECT_KEY);
+  while (DEV_READ(base + SCRUB_INJECT) & 1) {
+  }
+}
+
+// Program reload from flash (rtl/system/img_loader.sv).
+#define RELOAD_CTRL 0x00
+#define RELOAD_FLASH_ADDR 0x04
+#define RELOAD_STATUS 0x08
+#define RELOAD_LOADS 0x0C
+#define RELOAD_WORDS 0x10
+#define RELOAD_CRC 0x14
+
+#define RELOAD_NONE 0
+#define RELOAD_LOADED 1
+#define RELOAD_NO_IMAGE 2
+#define RELOAD_TOO_LARGE 3
+#define RELOAD_BAD_CRC 4
 
 #endif  // PROTECT_H__

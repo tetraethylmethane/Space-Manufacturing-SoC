@@ -46,7 +46,10 @@ filesets:
       - lowrisc:ibex:rv_timer
       - lowrisc:ibex:fpga_xilinx_shared
     files:
+      - rtl/fpga/clkgen_boolean.sv
+      - rtl/fpga/sem_boolean.sv
       - rtl/fpga/top_boolean.sv
+      - ip/sem_0/sem_0.xci: { file_type: xci }
     file_type: systemVerilogSource
 
   files_xilinx_nexysa7:
@@ -158,10 +161,16 @@ parameters:
     description: RAM base address, aligned to MemSize; Ibex boots at MemStart + 0x80
     paramtype: vlogparam
 
-  SecureIbex:
+  HardenConfig:
     datatype: int
-    description: Ibex security hardening (lockstep, register file ECC, bus integrity); 0 or 1
+    description: Hardening configuration 0-4 (see rtl/system/ibex_demo_system.sv)
     default: 0
+    paramtype: vlogparam
+
+  SysClkMHz:
+    datatype: int
+    description: Board system clock in MHz (50, or 40 for the hardened core)
+    default: 50
     paramtype: vlogparam
 
   FAULT_INJECT:
@@ -244,7 +253,8 @@ targets:
         part: "xc7s50csga324-1"
     parameters:
       - SRAMInitFile
-      - SecureIbex
+      - HardenConfig
+      - SysClkMHz
       - PRIM_DEFAULT_IMPL=prim_pkg::ImplXilinx
   synth_nexysa7:
     <<: *default_target
@@ -327,7 +337,7 @@ targets:
       - PRIM_DEFAULT_IMPL=prim_pkg::ImplGeneric
 
   # Fault-injection campaign (util/fault_campaign.py): no tracing, the fault
-  # injector built in, and SecureIbex set with --SecureIbex.
+  # injector built in, and the configuration set with --HardenConfig.
   sim_fi:
     <<: *default_target
     default_tool: verilator
@@ -346,7 +356,7 @@ targets:
           - "-Wno-MULTIDRIVEN"
     parameters:
       - PRIM_DEFAULT_IMPL=prim_pkg::ImplGeneric
-      - SecureIbex
+      - HardenConfig
       - FAULT_INJECT=true
 
   # Compliance testing (util/run_riscof.sh): 4 MiB RAM at 0x00400000, no tracing.

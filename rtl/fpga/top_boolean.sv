@@ -45,9 +45,11 @@ module top_boolean (
   localparam logic [15:0] AuxMask = 16'h0307;  // must match the AIN mapping below
 
   parameter SRAMInitFile = "";
-  // Ibex hardening (lockstep, register file ECC, bus integrity); 0 for the
-  // baseline build. Set with fusesoc --SecureIbex=1.
-  parameter bit SecureIbex = 1'b0;
+  // Hardening configuration 0-4 (ibex_demo_system.sv) and the system clock
+  // in MHz, set with fusesoc --HardenConfig and --SysClkMHz. Firmware must be
+  // built for the same clock (SYSCLK_FREQ).
+  parameter int unsigned HardenConfig = 0;
+  parameter int unsigned SysClkMHz    = 50;
 
   logic clk_sys, rst_sys_n;
   logic i2c_scl_oe, i2c_sda_oe;
@@ -55,6 +57,9 @@ module top_boolean (
   logic [3:0] motion_en;
   logic [5:0] unused_pwm;     // PWM channels 6-11 have no pins
   logic       qspi_sck;
+  logic [7:0]  sem_status, sem_txdata, sem_rxdata;
+  logic        sem_strobe, sem_txwrite, sem_txfull, sem_rxread, sem_rxempty;
+  logic [39:0] sem_address;
   logic [3:0] qspi_dq_o, qspi_dq_oe;
 
   // I2C pads are open drain: pull low or let the pull-up win.
@@ -70,7 +75,8 @@ module top_boolean (
     .HeaterMask(16'hF000),          // channels 12-15, gated by the watchdog
     .BedHeaterMask(16'h2000),       // channel 13, guarded by the VAUX0 thermistor
     .ChamberHeaterMask(16'h4000),   // channel 14, guarded by the VAUX8 thermistor
-    .SecureIbex(SecureIbex),
+    .HardenConfig(HardenConfig),
+    .ClockFrequency(SysClkMHz * 1_000_000),
     .SRAMInitFile(SRAMInitFile)
   ) u_ibex_demo_system (
     //input
@@ -116,6 +122,15 @@ module top_boolean (
     .cam_href_i(CAM_HREF),
     .cam_vsync_i(CAM_VSYNC),
     .cam_d_i(CAM_D),
+    .sem_status_i(sem_status),
+    .sem_inject_strobe_o(sem_strobe),
+    .sem_inject_address_o(sem_address),
+    .sem_monitor_txdata_i(sem_txdata),
+    .sem_monitor_txwrite_i(sem_txwrite),
+    .sem_monitor_txfull_o(sem_txfull),
+    .sem_monitor_rxdata_o(sem_rxdata),
+    .sem_monitor_rxread_i(sem_rxread),
+    .sem_monitor_rxempty_o(sem_rxempty),
 
     .trst_ni(1'b1),
     .tms_i(),
@@ -156,7 +171,21 @@ module top_boolean (
 
   // Generating the system clock and reset for the FPGA.
   // Boolean has a 100 MHz clock.
-  clkgen_xil7series clkgen(
+  // Configuration memory scrubbing and error injection (SEM IP).
+  sem_boolean u_sem (
+    .clk_i            (clk_sys),
+    .status_o         (sem_status),
+    .inject_strobe_i  (sem_strobe),
+    .inject_address_i (sem_address),
+    .monitor_txdata_o (sem_txdata),
+    .monitor_txwrite_o(sem_txwrite),
+    .monitor_txfull_i (sem_txfull),
+    .monitor_rxdata_i (sem_rxdata),
+    .monitor_rxread_o (sem_rxread),
+    .monitor_rxempty_i(sem_rxempty)
+  );
+
+  clkgen_boolean #(.SysClkMHz(SysClkMHz)) clkgen(
     .IO_CLK,
     .IO_RST_N,
     .clk_sys,

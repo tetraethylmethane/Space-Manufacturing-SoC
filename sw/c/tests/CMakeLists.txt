@@ -17,3 +17,12 @@ target_compile_definitions(common_simout PRIVATE SIM_CTRL_OUTPUT)
 target_include_directories(common_simout INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/../common")
 add_executable(fi_workload fi_workload/main.c)
 target_link_libraries(fi_workload common_simout)
+
+# Program reload test (util/run_reload_test.sh): needs its own image in the
+# simulated flash.
+add_executable(reload_test reload_test/main.c)
+target_link_libraries(reload_test common_simout)
+
+# Configuration-memory fault campaign with the SEM controller (board only).
+add_executable(sem_campaign sem_campaign/main.c)
+target_link_libraries(sem_campaign common)
