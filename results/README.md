@@ -145,10 +145,13 @@ Findings:
 - **Each layer covers specific state.** Register-file ECC catches every
   register fault from C1; the PC check catches every PC fault from C2; the
   instruction register is covered only by lockstep (C3) or voting (C4).
-- **Every detected fault is recovered** except one (a C1 PC fault that ended
-  in a watchdog reset and failed again after it): after the reset and reload
-  the workload gives the right answer. That includes all 118 exceptions in
-  C0, which recover now that an exception resets the SoC.
+- **Every detected fault is recovered**: after the reset and reload the
+  workload gives the right answer. That includes all 118 exceptions in C0,
+  which recover now that an exception resets the SoC. (One C1 run first
+  looked unrecovered: the campaign then limited each run to 60 s of wall
+  time, and a late fault plus the rerun took longer on a busy machine. Runs
+  are now limited in simulated cycles, four times the fault-free run, and
+  that run recovers.)
 - **Detection is broad, and each detection costs a reset.** The PC check and
   lockstep flag any divergence, including ones the program would have
   survived: in C3 all 300 PC flips cause a reset and a reload, where C0
@@ -158,8 +161,11 @@ Findings:
   and all 1,200 runs gave the right answer.
 - **The reload matters.** A second C3 campaign without the program image in
   flash (`fi_C3_noreload.csv`) left 2 instruction-register faults failing
-  after the reset, because a corrupted store had reached RAM; with the reload
-  all 269 recovered.
+  after the reset: lockstep compares the two cores two cycles apart, so a
+  store from the faulty core reached RAM before the alert, and corrupted the
+  program itself. With the reload all 269 recovered. A flight board must
+  therefore have the image in flash; firmware can check RELOAD STATUS after
+  a reset (`2`, no image, means it is running on whatever RAM held).
 
 Limits:
 

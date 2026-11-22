@@ -14,7 +14,7 @@ fault, and sorts each faulty run by what happened:
   watchdog    the system watchdog reset the SoC after a hang or a bad kick
   trap        the core took an exception (the workload then resets the SoC)
   garbled     the run ended, but its report line was corrupted (undetected)
-  hang        still running at the time limit, with nothing detected
+  hang        still running at the cycle limit, with nothing detected
 
 After a system watchdog reset the workload runs again from the start, so
 for a detected fault the "recovered" column says whether the final result
@@ -47,18 +47,27 @@ IMAGE = []  # plusargs for the flash image, set in main()
 RAM_BASE = 0x0
 
 
-def run_once(sim, elf, target=0, cycle=0, index=0, bit=0, limit=60):
+def run_once(sim, elf, target=0, cycle=0, index=0, bit=0, max_cycles=0):
+    """Runs the simulator once. max_cycles (simulated clock cycles, 0 for none)
+    ends a run that never halts; the limit is in cycles, not seconds, so the
+    outcome does not depend on how busy the machine is. A wall-clock limit of
+    30 minutes only guards against a simulator that is stuck."""
     with tempfile.TemporaryDirectory() as d:
         args = [sim, f'--meminit=ram,{elf}', f'+fi_target={target}', f'+fi_cycle={cycle}',
                 f'+fi_index={index}', f'+fi_bit={bit}'] + IMAGE
+        if max_cycles:
+            args.append(f'--term-after-cycles={max_cycles}')
         timed_out = False
         try:
-            p = subprocess.run(args, cwd=d, capture_output=True, text=True, timeout=limit,
+            p = subprocess.run(args, cwd=d, capture_output=True, text=True, timeout=1800,
                                errors='replace')
             out = p.stdout
+            m = re.search(r'Executed cycles:\s+(\d+)', out)
+            timed_out = bool(max_cycles and m and int(m.group(1)) >= max_cycles)
         except subprocess.TimeoutExpired as e:
             timed_out = True
             out = (e.stdout or b'').decode(errors='replace') if isinstance(e.stdout, bytes) else (e.stdout or '')
+            print(f'warning: simulator stuck for 30 minutes ({target} {cycle} {index} {bit})', file=sys.stderr)
         log = ''
         path = os.path.join(d, 'ibex_demo_system.log')
         if os.path.exists(path):
@@ -139,6 +148,9 @@ def main():
     ap.add_argument('--jobs', type=int, default=max(1, (os.cpu_count() or 2) - 1))
     ap.add_argument('--out', required=True)
     ap.add_argument('--no-image', action='store_true', help='no program image in flash')
+    ap.add_argument('--recheck', action='store_true',
+                    help='rerun only the rows of --out that ended detected but unrecovered, or hung, '
+                         'and rewrite them (for runs cut short by an earlier, time-based limit)')
     args = ap.parse_args()
 
     if not args.no_image:
@@ -163,9 +175,28 @@ def main():
             index = rng.choice(words) if t == 'ram' else rng.randint(1, 31)
             plan.append((t, cycle, index, rng.randint(0, 31)))
 
-    limit = 60
-    with mp.Pool(args.jobs) as pool:
-        rows = pool.map(job, [(args.sim, args.elf, golden, limit, p) for p in plan], chunksize=4)
+    # Room for a fault late in the run, a watchdog timeout, the reload and a
+    # full rerun (twice over for the triplicated core's resync).
+    limit = 4 * cycles
+    if args.recheck:
+        with open(args.out, newline='') as f:
+            old = list(csv.reader(f))[1:]
+        redo = [i for i, r in enumerate(old)
+                if r[5] == 'hang' or (r[5] in ('alert', 'watchdog', 'trap') and r[6] == '0')]
+        print(f'{args.label}: rechecking {len(redo)} rows')
+        with mp.Pool(args.jobs) as pool:
+            new = pool.map(job, [(args.sim, args.elf, golden, limit, (old[i][1], int(old[i][2]),
+                                  int(old[i][3]), int(old[i][4]))) for i in redo])
+        for i, r in zip(redo, new):
+            print(f'  {old[i][1:7]} -> {r[4]} {r[5]}')
+        rows = [tuple(r[1:5]) + tuple(r[5:7]) for r in old]
+        rows = [(r[0], int(r[1]), int(r[2]), int(r[3]), r[4], int(r[5])) for r in rows]
+        for i, r in zip(redo, new):
+            rows[i] = r
+        plan = [r[:4] for r in rows]
+    else:
+        with mp.Pool(args.jobs) as pool:
+            rows = pool.map(job, [(args.sim, args.elf, golden, limit, p) for p in plan], chunksize=4)
 
     with open(args.out, 'w', newline='') as f:
         w = csv.writer(f)

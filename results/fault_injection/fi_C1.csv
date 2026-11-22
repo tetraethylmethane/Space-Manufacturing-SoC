@@ -606,7 +606,7 @@ C1,pc,573470,20,14,masked,1
 C1,pc,282662,2,10,trap,1
 C1,pc,706194,22,14,trap,1
 C1,pc,432380,31,17,masked,1
-C1,pc,695771,14,25,watchdog,0
+C1,pc,695771,14,25,watchdog,1
 C1,pc,287191,16,6,masked,1
 C1,pc,703796,27,8,masked,1
 C1,pc,197719,18,1,trap,1

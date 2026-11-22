@@ -258,8 +258,8 @@ block test that caught every deliberately broken version tried:
 
 Every configuration passes `periph_test` and `reload_test` in simulation. In
 fault injection, silent corruption falls from 303 of 1,200 faults (C0) to
-84 (C1 and C2) and none (C3, C4), and every detected fault but one is
-recovered by the reset and reload. No hardened configuration meets 50 MHz,
+84 (C1 and C2) and none (C3, C4), and every detected fault is recovered by
+the reset and reload. No hardened configuration meets 50 MHz,
 because the ECC logic sits in the memory paths; they run at 40 MHz, where the
 C3 board build has +0.08 ns of slack and C4 none to spare (0.00 ns), both
 with Vivado's timing-driven implementation strategy. C3 costs 50 % more LUTs

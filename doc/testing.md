@@ -201,8 +201,12 @@ configurations above):
 python3 util/fault_campaign.py --sim $HOME/space-am-soc-c0/sim_fi-verilator/Vtop_verilator   --label C0 --runs 300 --seed 1 --out results/fault_injection/fi_C0.csv
 ```
 
-The same seed gives the same faults, so two configurations can be compared
-fault by fault. Results and their limits are in `results/README.md`.
+Each run is limited to four times the fault-free run in simulated cycles,
+enough for a late fault, a watchdog timeout, the reload and a full rerun;
+the limit is in cycles so the outcome does not depend on how busy the
+machine is. `--recheck` reruns only the rows of an existing CSV that ended
+detected but unrecovered, or hung. The same seed gives the same faults, so
+two configurations can be compared fault by fault. Results and their limits are in `results/README.md`.
 
 ## Compliance
 
