@@ -14,7 +14,9 @@ if {"perf" in $opts} {
   set_property strategy Flow_PerfOptimized_high [get_runs synth_1]
   set_property strategy Performance_ExplorePostRoutePhysOpt [get_runs impl_1]
   if {"nobrampwr" in $opts} {
-    set_property -name {STEPS.OPT_DESIGN.ARGS.MORE OPTIONS} -value {-retarget -propconst -sweep -bufg_opt -shift_register_opt} -objects [get_runs impl_1]
+    # opt_design takes either a directive or a list of steps, not both
+    set_property STEPS.OPT_DESIGN.ARGS.DIRECTIVE Default [get_runs impl_1]
+    set_property -name {STEPS.OPT_DESIGN.ARGS.MORE OPTIONS} -value {-retarget -propconst -sweep -bufg_opt -shift_register_opt -remap} -objects [get_runs impl_1]
   }
 }
 reset_run synth_1

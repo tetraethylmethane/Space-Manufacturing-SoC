@@ -70,15 +70,16 @@ Board builds (default flow, hierarchy optimised):
 
 | | C0 50 MHz | C3 40 MHz | C4 40 MHz |
 |---|---|---|---|
-| LUTs | 12,262 | 19,021 | 25,586 (78 % of the device) |
+| LUTs | 12,262 | 19,021 | 26,518 (81 % of the device) |
 | BRAM tiles | 52.5 | 59.5 | 59.5 |
-| WNS | +0.207 ns | +0.721 ns | **−1.071 ns** |
+| WNS | +0.207 ns | +0.721 ns | +0.046 ns |
 
-All include the SEM controller. None has been run on the board yet. C4
-misses 40 MHz: its worst path runs from one core's instruction register
-through the vote into the RAM's check-bit encoder (31 logic levels), on a
-nearly full device. A rebuild with Vivado's performance strategies is under
-way.
+All include the SEM controller. None has been run on the board yet. C4 meets
+40 MHz only with Vivado's performance strategies
+(`util/board_build.tcl ... nobrampwr perf`); with the defaults it missed by
+1.07 ns. Its worst path runs from one core's instruction register through
+the vote into the RAM's check-bit encoder (30 logic levels), on a nearly
+full device, so it has almost no margin for anything added later.
 
 Where the cost goes (LUTs / FFs, 40 MHz builds):
 

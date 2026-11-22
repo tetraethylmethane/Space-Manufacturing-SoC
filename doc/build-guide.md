@@ -260,7 +260,8 @@ Every configuration passes `periph_test` and `reload_test` in simulation. In
 fault injection, silent corruption falls from 287 of 1,200 faults (C0) to
 80 (C1), 78 (C2) and none (C3, C4). No hardened configuration meets 50 MHz,
 because the ECC logic sits in the memory paths; they run at 40 MHz, where the
-C3 board build has +0.72 ns of slack and C4 still misses by 1.1 ns. C3 costs
+C3 board build has +0.72 ns of slack and C4, with Vivado's performance
+strategies, +0.05 ns. C3 costs
 50 % more LUTs than C0, C4 102 %. Details and limits: `results/README.md`.
 
 | Order | Module | Drives | Difficulty |
