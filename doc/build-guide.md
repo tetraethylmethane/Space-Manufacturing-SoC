@@ -257,12 +257,23 @@ block test that caught every deliberately broken version tried:
 - The **hardening ladder** C0–C4 below, with C4 as three voted cores.
 
 Every configuration passes `periph_test` and `reload_test` in simulation. In
-fault injection, silent corruption falls from 287 of 1,200 faults (C0) to
-80 (C1), 78 (C2) and none (C3, C4). No hardened configuration meets 50 MHz,
+fault injection, silent corruption falls from 303 of 1,200 faults (C0) to
+84 (C1 and C2) and none (C3, C4), and every detected fault but one is
+recovered by the reset and reload. No hardened configuration meets 50 MHz,
 because the ECC logic sits in the memory paths; they run at 40 MHz, where the
-C3 board build has +0.72 ns of slack and C4, with Vivado's performance
-strategies, +0.05 ns. C3 costs
-50 % more LUTs than C0, C4 102 %. Details and limits: `results/README.md`.
+C3 board build has +0.08 ns of slack and C4 none to spare (0.00 ns), both
+with Vivado's timing-driven implementation strategy. C3 costs 50 % more LUTs
+than C0, C4 102 %. Details and limits: `results/README.md`.
+
+**Status (23 Nov 2026):** firmware resets the SoC on an unexpected exception
+(the system watchdog's new RESET register), and the triplicated core is
+brought back into step after an outvote: the system watchdog resets the SoC
+100 ms after it at the latest (RESYNC), firmware sooner at a safe point, and
+after three such resets in a row, as for a core that has failed for good, it
+stops. The SEM command encodings were checked against PG036, and
+`sem_campaign` now waits for each injection to finish before the next
+command. Board bitstreams for C0 (with `periph_test` and with
+`sem_campaign`), C3 and C4 are built; see `doc/testing.md`.
 
 | Order | Module | Drives | Difficulty |
 |---|---|---|---|

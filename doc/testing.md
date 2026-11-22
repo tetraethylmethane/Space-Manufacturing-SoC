@@ -27,7 +27,7 @@ Needs Verilator 5 (uses `--binary --timing`). Takes about a minute.
 | QSPI | Against an S25FL128S model (`qspi_flash_model.sv`) that starts with QUAD clear: on every clock, no bus contention, SCK low when CS falls, DQ0 steady while SCK is high, SCK high for exactly DIV + 1 clocks; eight wake clocks with CS high after reset; flash ID; fast and plain reads at DIV 0–3 with partial last words; a quad read before QUAD is set returns the pull-ups; write enable and write registers set QUAD; quad reads across the top of the address space; with nobody reading, the FIFO fills, SCK stops low with CS low and no byte is lost; registers and START locked while busy; ABORT; underflow; 300 random transfers |
 | Camera | Against an OV7670 model (`ov7670_model.sv`): XCLK at a quarter of the clock and off on request; every pixel of a 320 × 240 frame; both byte orders; cropping to a smaller WIDTH and HEIGHT; a short line and a short frame flagged; a camera clock unrelated to the system clock at 6.1, 10.9 and 11.9 MHz PCLK; a frame larger than the buffer flagged and its first 76,800 pixels kept; timeout with no camera clock; ABORT; frame buffer writes and reads past the end return `err` |
 | Thermal interlock | Against a reference model, on every clock: ALLOW and each channel's trip. Guarded heaters off until armed, readings recorded but never tripping while disarmed; FILTER, STALE, LO and HI locked once armed; FILTER − 1 bad samples then a good one do not trip, FILTER do; high and low sides; a trip blocks only that channel's heaters, the die channel blocks all; samples from other XADC registers ignored; a clear is refused while the reading is out of range or stale and with a wrong key; a stale channel trips while the others are sampled; 20,000 random samples, gaps and clears |
-| System watchdog | Disabled: no timeout and bad kicks ignored; a fault resets the SoC even when disabled; every reset holds the SoC for exactly 16 clocks; TIMEOUT and ENABLE locked once enabled; the timeout reset starts exactly TIMEOUT + 1 clocks after the last kick; a bad kick resets on the next clock; still enabled after its own reset; writes and faults during a reset neither start another nor stretch it; CAUSE for each reason and its clear; an instance built without fault reset ignores faults; 400 random kicks, bad kicks, faults and missed deadlines |
+| System watchdog | Disabled: no timeout and bad kicks ignored; a fault resets the SoC even when disabled; every reset holds the SoC for exactly 16 clocks; TIMEOUT and ENABLE locked once enabled; the timeout reset starts exactly TIMEOUT + 1 clocks after the last kick; a bad kick resets on the next clock; still enabled after its own reset; writes and faults during a reset neither start another nor stretch it; CAUSE for each reason and its clear; an instance built without fault reset ignores faults; RESET resets at once with the key only, enabled or not; the resync deadline fires exactly RESYNC + 1 clocks after the request, enabled or not, is not restarted by a second request, is cleared by any reset, and is locked once enabled; a software reset before the deadline leaves no second reset; a quiet window ends a streak; a lasting mismatch gives exactly three resets and then none; firmware can turn resync off; 400 random kicks, bad kicks, faults and missed deadlines |
 | Error counters | Against a model, on every clock: each count. One count per rising edge, so a held input counts once; inputs one clock apart count separately; writes to counters and a wrong key change nothing; the key clears every count; an event in the same clock as the clear is kept; 4-bit counters saturate; 30,000 clocks of random inputs and reads |
 | ECC RAM | A 256-word RAM against a model that tracks each word's value and which stored bits are flipped: the power-on pass encodes whatever the RAM holds and holds the bus meanwhile; reads, full writes and every byte mask; single flips in data or check bits corrected on both ports, with the check bits passed on corrected too; a partial store onto a flipped word merges with the corrected word; double flips give an error on reads and fetches, a partial store onto one is refused, a full store repairs it; the scrubber fixes every single-flip word within a pass, including with the bus busy half the time, leaves double flips alone, yields to the bus and follows INTERVAL; the injection hook; LOCK; back-to-back requests with the hold clock after each partial store; 40,000 random operations with flips appearing at random |
 | Program reload | The real QSPI streamer and flash model, with images laid over the flash contents: no reload at power-on or while disabled; no image, too large and empty refused without writing; a good image written word for word, counted, CRC reported; a bad CRC flagged; a full-size image at another flash offset; busy from the reset until the image is in; LOCK |
@@ -67,7 +67,7 @@ The UART log (`~/space-am-soc-sim/run/uart0.log`) ends with
 | Error counters | Heater watchdog expiries (2) and interlock trips counted; a load from an unmapped address and a store to the frame buffer each raise an access fault and count one bus error; no Ibex alert; a clear without the key ignored |
 | ECC | Hardened builds only (`SKIP ecc` in the baseline). With the injection hook: a single flipped data bit read back corrected and counted; a byte store onto it merges; a flipped check bit fixed by the scrubber; a double flip gives a load access fault, and a full store repairs the word |
 | SEM | Board only (`SKIP sem` in simulation): the controller reaches observation within 5 s, its heartbeat runs, no uncorrectable error |
-| System watchdog | Runs last. It times out and resets the SoC; the program restarts and finds CAUSE = timeout, one reset, the interlock and heater watchdog reset, the error counts kept, the watchdog still enabled; then a bad kick resets it again and CAUSE = bad kick |
+| System watchdog | Runs last. It times out and resets the SoC; the program restarts and finds CAUSE = timeout, one reset, the interlock and heater watchdog reset, the error counts kept, the watchdog still enabled; then a bad kick resets it again and CAUSE = bad kick, with the resync deadline idle at its reset value; then an illegal instruction, and the default exception handler resets the SoC, CAUSE = software |
 
 ## 3. On the board
 
@@ -93,10 +93,11 @@ reset. Expected:
 
 - `PASS timer`, `PASS spi`, `PASS i2c`, `PASS xadc`, `PASS motion`, a
   `tguard: status` line, `PASS tguard`, `PASS watchdog` and `PASS qspi`, then
-  `SKIP camera` if no camera is fitted, then `PASS errcnt`; then
-  `syswdt: kicks stop, expect a reset`, the board restarts twice by itself
-  (`restarted by the system watchdog, cause 1`, then `cause 2`), and
-  `PASS syswdt`, then
+  `SKIP camera` if no camera is fitted, then `PASS errcnt`, `SKIP ecc` (the
+  baseline has no RAM ECC) and `PASS sem`; then
+  `syswdt: kicks stop, expect a reset`, the board restarts three times by
+  itself (`restarted by the system watchdog, cause 1`, then `cause 2`, then
+  an `EXCEPTION!!!` report and `cause 4`), and `PASS syswdt`, then
   `periph_test: ALL PASS`. Motion needs no motors: it checks timing and
   positions through the registers. STEP/DIR are on PMODD if you want to see
   them on a scope.
@@ -119,6 +120,48 @@ reset. Expected:
 
 The PWM measurement is skipped on the board because the GPIO inputs are the
 switches there.
+
+### Board builds
+
+`util/board_build.tcl` builds a bitstream from a FuseSoC project, and
+`util/build_boolean.ps1 -Program -Dir <folder>` programs it. Built so far:
+
+| Folder | Build | Program |
+|---|---|---|
+| `build_board` | C0, 50 MHz | `periph_test` |
+| `build_board_sem` | C0, 50 MHz | `sem_campaign` |
+| `build_board_c3_40` | C3, 40 MHz | `periph_test` built for 40 MHz |
+| `build_board_c4_40` | C4, 40 MHz (Vivado options `nobrampwr perf`) | `periph_test` built for 40 MHz |
+
+The hardened builds print the same as above except `PASS ecc` in place of
+`SKIP ecc`; the UART is still 115,200 baud.
+
+### SEM
+
+`PASS sem` in `periph_test` means the controller reached observation within
+5 s and its heartbeat runs. The campaign then injects errors into the
+configuration memory through it:
+
+```powershell
+.\util\build_boolean.ps1 -Program -Dir build_board_sem
+```
+
+Open the UART and press reset. Expected:
+
+- `sem_campaign: observing, heartbeats <n>`, then the controller's status
+  report (lines `MF`, `SN`, `SC`, `FC`, `FS`), then `sem_campaign: MF
+  <hex>`: the highest linear frame address of the device.
+- One line per injection, `SEM <n> <frame> <word> <bit>` and then
+  `corrected <clocks>` (found and repaired), `uncorrectable`, or `none`
+  (not seen within half a second), plus `app` if the check computation gave
+  a wrong answer meanwhile.
+- A summary: injected 200, corrected, uncorrectable, not seen, app errors.
+
+Most injected bits should come back `corrected`. `none` is possible for
+frames the controller does not scan; `uncorrectable` should be rare. An
+injection that hits the processor or the SEM controller itself can stop the
+program; note the last line printed. Send the whole log: it is the
+board-side half of the fault-injection results.
 
 ## Hardening configurations
 

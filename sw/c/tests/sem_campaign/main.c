@@ -115,6 +115,10 @@ int main(void) {
     sem_command(SEM_BASE, SEM_CMD_ENTER_IDLE);
     wait_status(SEM_ST_ACTIVE, 0, SYSCLK_FREQ / 10);
     sem_command(SEM_BASE, sem_cmd_inject(lfa, word, bit));
+    // PG036: present no command until the last one has completed, which for
+    // an injection is status_injection falling again. Wait for it to rise
+    // first, or the next command goes in while the injection still runs.
+    wait_status(SEM_ST_INJECTION, SEM_ST_INJECTION, SYSCLK_FREQ / 100);
     wait_status(SEM_ST_INJECTION, 0, SYSCLK_FREQ / 10);
     uint32_t t0 = get_mcycle();
     sem_command(SEM_BASE, SEM_CMD_ENTER_OBSERVATION);

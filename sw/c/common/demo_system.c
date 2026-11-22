@@ -5,6 +5,7 @@
 #include "demo_system.h"
 
 #include "dev_access.h"
+#include "protect.h"
 #include "uart.h"
 
 int putchar(int c) {
@@ -126,6 +127,17 @@ void simple_exc_handler(void) {
   puthex(get_mtval());
   putchar('\n');
 
-  while (1)
-    ;
+  // An unexpected exception means the program cannot be trusted to carry
+  // on, so reset the SoC. The image loader then reloads the program from
+  // flash (if an image is there), and the system watchdog's CAUSE reads
+  // SYSWDT_CAUSE_SOFTWARE.
+  puts("Resetting\n");
+  // Let the UART send the report first: it has no TX-empty flag, so wait
+  // long enough to drain a full FIFO (128 bytes at 115,200 baud is 11 ms),
+  // kicking the system watchdog so it does not end the wait as a timeout.
+  uint32_t t0 = get_mcycle();
+  while (get_mcycle() - t0 < SYSCLK_FREQ / 64) {
+    syswdt_kick(SYSWDT_BASE);
+  }
+  syswdt_reset(SYSWDT_BASE);
 }

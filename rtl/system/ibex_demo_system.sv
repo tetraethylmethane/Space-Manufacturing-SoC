@@ -58,6 +58,9 @@ module ibex_demo_system #(
   // watchdog 2 s, interlock stale limit 100 ms, camera frame 2 s.
   parameter logic [31:0]        WdogTimeout    = 32'(ClockFrequency),
   parameter logic [31:0]        SysWdtTimeout  = 32'(2 * ClockFrequency),
+  // How long a triplicated core may run with one core outvoted before the
+  // system watchdog resets it back into step (100 ms).
+  parameter logic [31:0]        TmrResync      = 32'(ClockFrequency / 10),
   parameter logic [31:0]        TguardStale    = 32'(ClockFrequency / 10),
   // RAM size and base. The FPGA builds keep the defaults (code and data share
   // the IRAM window for now); the compliance simulation (sim_riscof) uses a
@@ -854,7 +857,8 @@ module ibex_demo_system #(
   logic syswdt_reset;
 
   sys_wdt #(
-    .DefaultTimeout(SysWdtTimeout)
+    .DefaultTimeout(SysWdtTimeout),
+    .DefaultResync (TmrResync)
   ) u_syswdt (
     .clk_i (clk_sys_i),
     .rst_ni(rst_sys_ni),
@@ -868,6 +872,7 @@ module ibex_demo_system #(
     .device_rdata_o (device_rdata[SysWdt]),
 
     .fault_i(alert_major_internal | alert_major_bus),
+    .resync_i(tmr_mismatch),
     .pause_i(reload_busy),
     .rst_no (syswdt_rst_n),
     .reset_o(syswdt_reset)

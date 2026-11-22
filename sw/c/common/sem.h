@@ -30,11 +30,12 @@
 
 #define SEM_KEY 0x5AFEC0DEu
 
-// Commands on the error injection interface, 40 bits. These encodings are
-// from the SEM v4.1 product guide (PG036, "Error Injection Interface
-// Commands", 7 series) as understood when this was written; check them
-// against the guide before relying on a board campaign. A wrong command is
-// ignored by the controller or reported on the monitor interface.
+// Commands on the error injection interface, 40 bits, as in the SEM v4.1
+// product guide (PG036, May 2022, Figures 3-14 to 3-16): Enter Idle 1110,
+// Enter Observation 1010, each followed by don't-cares; the linear-address
+// injection is 1100 0000 0, the SLR number (00 here, not an SSI device), the
+// frame (17 bits, 0 to MF from the status report), the word (0-100) and the
+// bit (0-31). Present a command only once the last one has completed.
 #define SEM_CMD_ENTER_IDLE 0xE000000000ull
 #define SEM_CMD_ENTER_OBSERVATION 0xA000000000ull
 // Flip one bit: linear frame address (17 bits), word in the frame (0-100),

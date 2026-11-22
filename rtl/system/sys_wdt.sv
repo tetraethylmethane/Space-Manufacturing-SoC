@@ -10,24 +10,48 @@
 // and it stays enabled through the resets it causes, so the restarted
 // firmware must kick it within TIMEOUT.
 //
+// Firmware can also reset the SoC itself (RESET), for example on an
+// unexpected exception. And resync_i starts a deadline: in the triplicated
+// core build it rises when one core is outvoted, and that core stays out of
+// step until a reset, so the SoC is reset RESYNC clocks later at the latest.
+// Firmware should reset sooner, at a safe point, when PENDING is non-zero.
+// The deadline runs whether or not the watchdog is enabled. A core that has
+// failed for good would bring the mismatch straight back after each reset,
+// so after MaxStreak resync resets in a row (none separated by a full RESYNC
+// window without a mismatch) the deadline turns itself off until power-on
+// and the other two cores carry on, outvoting it. Firmware can also turn it
+// off (CTRL bit 1).
+//
 // Registers, 32-bit accesses:
 //   +0x00 CTRL     rw  [0] ENABLE: write 1 to enable; 0 is ignored once set
+//                      [1] RESYNC_OFF: write 1 to stop resync resets until
+//                      power-on (also set after MaxStreak in a row)
 //   +0x04 TIMEOUT  rw  clocks between kicks; reset 100,000,000 (2 s at
 //                      50 MHz); writes ignored once enabled; 0 reads back 1
 //   +0x08 KICK     w   write Key to restart the count; any other value resets
 //                      the SoC at once
 //   +0x0C CAUSE    r   cause of the last reset this block made: 0 none,
-//                      1 timeout, 2 bad kick, 3 fault
+//                      1 timeout, 2 bad kick, 3 fault, 4 software (RESET),
+//                      5 resync deadline
 //                  w   write Key to set it back to 0
 //   +0x10 COUNT    r   clocks left before the reset
 //   +0x14 RESETS   r   [15:0] resets made since power-on, saturating
+//   +0x18 RESET    w   write Key to reset the SoC at once; other values are
+//                      ignored
+//   +0x1C RESYNC   rw  clocks from resync_i to the forced reset; reset
+//                      DefaultResync; writes ignored once enabled; 0 reads
+//                      back 1
+//   +0x20 PENDING  r   clocks left before the resync reset, 0 if none is due
+//   +0x24 STREAK   r   resync resets in a row
 // While pause_i is high (the image loader holds the core in reset) the count
 // stays at TIMEOUT.
 // Other offsets read as 0 and ignore writes.
 module sys_wdt #(
   parameter logic [31:0] Key            = 32'h5AFE_C0DE,
   parameter logic [31:0] DefaultTimeout = 32'd100_000_000,
+  parameter logic [31:0] DefaultResync  = 32'd5_000_000,
   parameter bit          FaultReset     = 1'b1,
+  parameter int unsigned MaxStreak      = 3,
   parameter int unsigned ResetClocks    = 16,
   parameter int unsigned AddrWidth      = 32,
   parameter int unsigned DataWidth      = 32,
@@ -45,6 +69,7 @@ module sys_wdt #(
   output logic [DataWidth-1:0] device_rdata_o,
 
   input  logic fault_i,
+  input  logic resync_i,    // a core was outvoted: reset within RESYNC clocks
   input  logic pause_i,     // hold the count (the image loader has the core)
   output logic rst_no,      // SoC reset, low for ResetClocks clocks
   output logic reset_o      // pulses when a reset starts
@@ -56,8 +81,13 @@ module sys_wdt #(
   localparam logic [RegAddr-1:0] CauseReg   = RegAddr'('h0C);
   localparam logic [RegAddr-1:0] CountReg   = RegAddr'('h10);
   localparam logic [RegAddr-1:0] ResetsReg  = RegAddr'('h14);
+  localparam logic [RegAddr-1:0] ResetReg   = RegAddr'('h18);
+  localparam logic [RegAddr-1:0] ResyncReg  = RegAddr'('h1C);
+  localparam logic [RegAddr-1:0] PendingReg = RegAddr'('h20);
+  localparam logic [RegAddr-1:0] StreakReg  = RegAddr'('h24);
 
-  localparam logic [1:0] CauseTimeout = 2'd1, CauseBadKick = 2'd2, CauseFault = 2'd3;
+  localparam logic [2:0] CauseTimeout = 3'd1, CauseBadKick = 3'd2, CauseFault = 3'd3,
+                         CauseSoftware = 3'd4, CauseResync = 3'd5;
   localparam int unsigned HoldW = $clog2(ResetClocks + 1);
 
   logic [RegAddr-1:0] reg_addr;
@@ -69,33 +99,76 @@ module sys_wdt #(
   assign rd       = device_req_i && !device_we_i;
 
   logic             enable_q;
-  logic [31:0]      timeout_q, count_q;
-  logic [1:0]       cause_q;
+  logic [31:0]      timeout_q, count_q, resync_q, pend_q, quiet_q;
+  logic             pending_q, resync_off_q;
+  logic [7:0]       streak_q;
+  logic [2:0]       cause_q;
   logic [15:0]      resets_q;
   logic [HoldW-1:0] hold_q;
   assign in_reset = hold_q != '0;
 
-  logic is_key, kick_ok, kick_bad, timed_out, fault, fire;
-  logic [1:0] cause_d;
+  logic is_key, kick_ok, kick_bad, timed_out, fault, sw_reset, resync_due, fire;
+  logic [2:0] cause_d;
   assign is_key    = device_wdata_i == Key;
   assign kick_ok   = wr && reg_addr == KickReg && is_key;
   assign kick_bad  = wr && reg_addr == KickReg && !is_key && enable_q;
   assign timed_out = enable_q && count_q == '0;
   assign fault     = FaultReset && fault_i;
-  assign fire      = !in_reset && (fault || kick_bad || timed_out);
-  assign cause_d   = fault ? CauseFault : kick_bad ? CauseBadKick : CauseTimeout;
+  assign sw_reset  = wr && reg_addr == ResetReg && is_key;
+  assign resync_due = pending_q && pend_q == '0;
+  assign fire      = !in_reset && (fault || kick_bad || sw_reset || resync_due || timed_out);
+  assign cause_d   = fault      ? CauseFault    :
+                     kick_bad   ? CauseBadKick  :
+                     sw_reset   ? CauseSoftware :
+                     resync_due ? CauseResync   : CauseTimeout;
 
   always_ff @(posedge clk_i or negedge rst_ni) begin
     if (!rst_ni) begin
       enable_q  <= 1'b0;
       timeout_q <= DefaultTimeout;
       count_q   <= DefaultTimeout;
+      resync_q  <= DefaultResync;
+      pend_q    <= '0;
+      pending_q <= 1'b0;
+      quiet_q   <= '0;
+      streak_q  <= '0;
+      resync_off_q <= 1'b0;
       cause_q   <= '0;
       resets_q  <= '0;
       hold_q    <= '0;
     end else begin
       if (!enable_q && wr && reg_addr == TimeoutReg) begin
         timeout_q <= (device_wdata_i == '0) ? 32'd1 : device_wdata_i;
+      end
+      if (!enable_q && wr && reg_addr == ResyncReg) begin
+        resync_q <= (device_wdata_i == '0) ? 32'd1 : device_wdata_i;
+      end
+
+      // The resync deadline: started by resync_i, ended by any reset. A
+      // full RESYNC window without a mismatch ends a streak.
+      if (fire || in_reset) begin
+        pending_q <= 1'b0;
+        pend_q    <= '0;
+        quiet_q   <= '0;
+      end else if (pending_q) begin
+        if (pend_q != '0) pend_q <= pend_q - 32'd1;
+      end else if (resync_i && !resync_off_q) begin
+        pending_q <= 1'b1;
+        pend_q    <= resync_q;
+      end else if (resync_i) begin
+        quiet_q   <= '0;
+      end else if (streak_q != '0) begin
+        if (quiet_q >= resync_q) streak_q <= '0;
+        else                     quiet_q  <= quiet_q + 32'd1;
+      end
+      if (fire && cause_d == CauseResync) begin
+        if (streak_q != '1) streak_q <= streak_q + 8'd1;
+        if (32'(streak_q) + 1 >= MaxStreak) resync_off_q <= 1'b1;
+      end
+      if (wr && reg_addr == CtrlReg && device_wdata_i[1]) resync_off_q <= 1'b1;
+      if (resync_off_q) begin
+        pending_q <= 1'b0;
+        pend_q    <= '0;
       end
 
       if (fire) begin
@@ -136,11 +209,14 @@ module sys_wdt #(
       device_rdata_o  <= '0;
       if (rd) begin
         unique case (reg_addr)
-          CtrlReg:    device_rdata_o <= {31'b0, enable_q};
+          CtrlReg:    device_rdata_o <= {30'b0, resync_off_q, enable_q};
           TimeoutReg: device_rdata_o <= timeout_q;
-          CauseReg:   device_rdata_o <= {30'b0, cause_q};
+          CauseReg:   device_rdata_o <= {29'b0, cause_q};
           CountReg:   device_rdata_o <= count_q;
           ResetsReg:  device_rdata_o <= {16'b0, resets_q};
+          ResyncReg:  device_rdata_o <= resync_q;
+          PendingReg: device_rdata_o <= pending_q ? pend_q : '0;
+          StreakReg:  device_rdata_o <= {24'b0, streak_q};
           default:    device_rdata_o <= '0;
         endcase
       end

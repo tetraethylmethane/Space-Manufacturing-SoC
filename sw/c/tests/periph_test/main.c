@@ -849,8 +849,9 @@ static void test_sem(void) {
 // The last test, run only when everything before it passed, because it ends
 // in a reset. Stage 1 lets the watchdog time out; the restarted program sees
 // CAUSE = timeout, checks that the reset reached the SoC but not the error
-// counters, and writes a bad kick. Stage 2 sees CAUSE = bad kick and ends the
-// test. The program restarts from main each time, without its .data being
+// counters, and writes a bad kick. Stage 2 sees CAUSE = bad kick and runs an
+// illegal instruction, which the default exception handler answers with a
+// software reset. Stage 3 sees CAUSE = software and ends the test. The program restarts from main each time, without its .data being
 // reloaded, so it keeps no state in initialised variables.
 #define SYSWDT_TEST_TIMEOUT 200000
 
@@ -919,10 +920,29 @@ static bool test_syswdt_restarted(uint32_t cause) {
     while (1) {
     }
   }
-  if (cause != SYSWDT_CAUSE_BAD_KICK) {
-    fail("syswdt", "reset cause", cause, SYSWDT_CAUSE_BAD_KICK);
-  } else if (resets != 2) {
-    fail("syswdt", "reset count after the bad kick", resets, 2);
+  if (cause == SYSWDT_CAUSE_BAD_KICK) {
+    if (resets != 2) fail("syswdt", "reset count after the bad kick", resets, 2);
+    // The resync deadline is idle (no triplicated core outvoted) and has its
+    // reset value, 100 ms.
+    if (syswdt_resync_pending(SYSWDT_BASE) != 0) {
+      fail("syswdt", "resync pending", syswdt_resync_pending(SYSWDT_BASE), 0);
+    }
+    if (DEV_READ(SYSWDT_BASE + SYSWDT_RESYNC) != SYSCLK_FREQ / 10) {
+      fail("syswdt", "resync deadline", DEV_READ(SYSWDT_BASE + SYSWDT_RESYNC), SYSCLK_FREQ / 10);
+    }
+    syswdt_clear_cause(SYSWDT_BASE);
+    if (failures) return true;
+    // An unexpected exception: the default handler resets the SoC.
+    puts("syswdt: illegal instruction, expect a reset\n");
+    uart_drain();
+    asm volatile("unimp");
+    fail("syswdt", "no reset after an exception", 0, 1);
+    return true;
+  }
+  if (cause != SYSWDT_CAUSE_SOFTWARE) {
+    fail("syswdt", "reset cause", cause, SYSWDT_CAUSE_SOFTWARE);
+  } else if (resets != 3) {
+    fail("syswdt", "reset count after the exception", resets, 3);
   }
   if (!failures) pass("syswdt");
   return true;

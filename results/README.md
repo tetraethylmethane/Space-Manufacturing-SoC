@@ -66,20 +66,22 @@ pipeline stage on the bus, which the frozen bus contract rules out. Hardened
 builds therefore run at 40 MHz (`--SysClkMHz=40`, firmware built with
 `-DSYSCLK_FREQ=40000000`).
 
-Board builds (default flow, hierarchy optimised):
+Board builds (`util/board_build.tcl`, hierarchy optimised; 23 Nov, with the
+resync and software reset in the system watchdog):
 
 | | C0 50 MHz | C3 40 MHz | C4 40 MHz |
 |---|---|---|---|
-| LUTs | 12,262 | 19,021 | 26,518 (81 % of the device) |
+| LUTs | 12,174 | 18,964 | 25,989 (80 % of the device) |
 | BRAM tiles | 52.5 | 59.5 | 59.5 |
-| WNS | +0.207 ns | +0.721 ns | +0.046 ns |
+| WNS | +0.215 ns | +0.077 ns | 0.000 ns |
 
-All include the SEM controller. None has been run on the board yet. C4 meets
-40 MHz only with Vivado's performance strategies
-(`util/board_build.tcl ... nobrampwr perf`); with the defaults it missed by
-1.07 ns. Its worst path runs from one core's instruction register through
-the vote into the RAM's check-bit encoder (30 logic levels), on a nearly
-full device, so it has almost no margin for anything added later.
+All include the SEM controller, and all use Vivado's timing-driven
+implementation strategy (`perf`); C4 also skips the BRAM power optimisation
+(`nobrampwr`). With the default strategy C0 missed by 0.04 ns and C4 by about
+1 ns. C4 meets timing with no slack at all: its worst paths run from one
+core's instruction register through the vote (30 logic levels) on a nearly
+full device, so anything added to it will need another look. None has been
+run on the board yet.
 
 Where the cost goes (LUTs / FFs, 40 MHz builds):
 
@@ -103,57 +105,61 @@ Files: `hardening/summary.md` (every build, every block);
 `hardening/c<config>_<MHz>-{util,util_hier,timing,power}.rpt`. Reproduce
 with `util/hardening_builds.ps1` (about an hour per build).
 
-## Fault injection (22 Nov 2026)
+## Fault injection (23 Nov 2026)
 
 Single-bit flips in the Verilator model (target `sim_fi`, injector
 `dv/verilator/fault_inject.sv`) while the core runs a fixed workload
-(`sw/c/tests/fi_workload`: matrix multiply, sort and CRC-32, 715k cycles).
+(`sw/c/tests/fi_workload`: matrix multiply, sort and CRC-32, 684k cycles).
 300 faults per target at random cycles and bits, the same faults (seed 1) in
 every configuration, so the columns are a paired comparison. The program's
 image is in the simulated flash, so the loader reloads it after a fault
 reset. In C4 the faults hit the first of the three cores.
 
+The workload behaves as flight firmware would: an exception resets the SoC,
+and in C4 a core that was outvoted is brought back into step by a reset at a
+safe point (before the result is printed). The system watchdog would force
+that reset 100 ms after the outvote anyway.
+
 Each run is compared with a fault-free run and sorted into: *masked* (right
-result, nothing raised); *corrected* (right result; ECC corrected it or the
-vote outvoted it, and it was counted); *detected* (an Ibex alert, a system
-watchdog reset or an exception); *silent*, the worst case (wrong result or
-no result, nothing raised).
+result, nothing raised); *corrected* (right result; ECC corrected it, or the
+vote outvoted it and the resync reset followed); *detected* (an Ibex alert, a
+system watchdog reset or an exception, each followed by a reset); *silent*,
+the worst case (wrong result or no result, nothing raised).
 
 Silent / detected / corrected, out of 300 per target:
 
 | Target | C0 | C1 | C2 | C3 | C4 |
 |---|---|---|---|---|---|
-| Register file | **71** / 24 / 0 | 0 / 100 / 0 | 0 / 100 / 0 | 0 / 100 / 0 | 0 / 0 / 194 |
-| Instruction register (ID stage) | **75** / 90 / 0 | **76** / 101 / 0 | **78** / 101 / 0 | 0 / 274 / 0 | 0 / 0 / 253 |
-| PC (ID stage) | **9** / 41 / 0 | **4** / 49 / 0 | 0 / 257 / 0 | 0 / 300 / 0 | 0 / 0 / 258 |
-| RAM (workload data) | **132** / 0 / 0 | 0 / 0 / 137 | 0 / 0 / 137 | 0 / 0 / 137 | 0 / 0 / 137 |
-| **Total silent** | **287** | **80** | **78** | **0** | **0** |
+| Register file | **77** / 25 / 0 | 0 / 100 / 0 | 0 / 100 / 0 | 0 / 100 / 0 | 0 / 0 / 181 |
+| Instruction register (ID stage) | **88** / 100 / 0 | **84** / 86 / 0 | **84** / 86 / 0 | 0 / 269 / 0 | 0 / 0 / 243 |
+| PC (ID stage) | **4** / 55 / 0 | 0 / 47 / 0 | 0 / 259 / 0 | 0 / 300 / 0 | 0 / 0 / 260 |
+| RAM (workload data) | **134** / 0 / 0 | 0 / 0 / 137 | 0 / 0 / 137 | 0 / 0 / 137 | 0 / 0 / 137 |
+| **Total silent** | **303** | **84** | **84** | **0** | **0** |
 
 Findings:
 
-- **Silent corruption falls from 287 of 1,200 to none** in C3 and C4 (fewer
+- **Silent corruption falls from 303 of 1,200 to none** in C3 and C4 (fewer
   than about 0.25 % at 95 % confidence).
 - **RAM ECC corrects every memory flip that mattered**, 137 of 137, from C1
-  on. In C0 those flips gave 132 wrong answers with no warning.
+  on. In C0 those flips gave 134 wrong answers with no warning.
 - **Each layer covers specific state.** Register-file ECC catches every
   register fault from C1; the PC check catches every PC fault from C2; the
   instruction register is covered only by lockstep (C3) or voting (C4).
+- **Every detected fault is recovered** except one (a C1 PC fault that ended
+  in a watchdog reset and failed again after it): after the reset and reload
+  the workload gives the right answer. That includes all 118 exceptions in
+  C0, which recover now that an exception resets the SoC.
 - **Detection is broad, and each detection costs a reset.** The PC check and
   lockstep flag any divergence, including ones the program would have
   survived: in C3 all 300 PC flips cause a reset and a reload, where C0
-  survived 250 of them unaided.
-- **Voting recovers without a reset**: in C4 every fault in the first core
-  was outvoted, and all 1,200 runs gave the right answer.
-- **Recovery.** Every detected run in C3 ended with the right answer after
-  the reset. A second C3 campaign without the flash image
-  (`fi_C3_noreload.csv`) gave the same result, because lockstep stops the
-  core before a corrupted store reaches RAM; the reload matters when the
-  program image itself is damaged, which `reload_test` checks.
-- **Exceptions are not recovered** in C0 to C2: the workload's trap handler
-  reports and stops. A flight build should reset on an unexpected exception.
-- **Undetected hangs.** In C0, one instruction-register flip corrupted the
-  workload's own reporting code: it printed one wrong result, then kept
-  printing results without the counter line and never halted.
+  survived 241 of them unaided.
+- **Voting recovers without losing the result**: in C4 every fault in the
+  first core was outvoted, the resync reset brought the cores back into step,
+  and all 1,200 runs gave the right answer.
+- **The reload matters.** A second C3 campaign without the program image in
+  flash (`fi_C3_noreload.csv`) left 2 instruction-register faults failing
+  after the reset, because a corrupted store had reached RAM; with the reload
+  all 269 recovered.
 
 Limits:
 
@@ -161,17 +167,17 @@ Limits:
   every flip-flop.
 - The simulator uses Ibex's flip-flop register file, where the FPGA uses
   LUTRAM (C0) or flip-flops (C1 up).
-- **After C4 outvotes a core, that core stays out of step until the next
-  reset**, so a second fault in another core before then is not outvoted.
-  Firmware should reset at a safe point when error counter 9 (core
-  outvoted) rises; that is not done yet.
-- Upsets in the FPGA's configuration memory are not modelled. The SEM
-  controller is built into the board bitstreams (`0x1001_3000`) but has not
-  run on the board; `sw/c/tests/sem_campaign` is the board-side campaign,
-  and its injection address encoding must be checked against AMD PG036
-  before use.
+- In C4 a second fault in another core before the resync reset (100 ms at
+  most) is not outvoted. A core that fails for good brings the mismatch back
+  after every reset; after three resync resets in a row the system watchdog
+  stops forcing them, and the other two cores carry on outvoting it.
+- Upsets in the FPGA's configuration memory are not modelled here. The SEM
+  controller is in every board bitstream (`0x1001_3000`), and its command
+  encodings match AMD PG036 (v4.1, Figures 3-14 to 3-16). The board-side
+  campaign, `sw/c/tests/sem_campaign` (bitstream `build_board_sem`), has not
+  been run yet; see `doc/testing.md`.
 
 Files: `fault_injection/fi_C<n>.csv` and `fi_C3_noreload.csv`, one row per
 fault. Reproduce: build each simulator (`fusesoc ... --target=sim_fi
 --HardenConfig=<n>`, see `doc/testing.md`) and run `util/fault_campaign.py`
-(about an hour per configuration on two cores).
+(one to two hours per configuration on two cores).

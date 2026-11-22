@@ -46,19 +46,47 @@ static inline void tguard_clear(uint32_t base) { DEV_WRITE(base + TGUARD_STATUS,
 static inline uint32_t tguard_status(uint32_t base) { return DEV_READ(base + TGUARD_STATUS); }
 
 // System watchdog (rtl/system/sys_wdt.sv). Resets the SoC when not kicked,
-// on a bad kick, and on an Ibex major alert. It stays enabled through its own
-// resets; only a power-on reset disables it.
+// on a bad kick, on an Ibex major alert, when firmware asks (RESET), and at
+// the resync deadline after a triplicated core outvotes a core. It stays
+// enabled through its own resets; only a power-on reset disables it.
 #define SYSWDT_CTRL 0x00
 #define SYSWDT_TIMEOUT 0x04
 #define SYSWDT_KICK 0x08
 #define SYSWDT_CAUSE 0x0C
 #define SYSWDT_COUNT 0x10
 #define SYSWDT_RESETS 0x14
+#define SYSWDT_RESET 0x18
+#define SYSWDT_RESYNC 0x1C
+#define SYSWDT_PENDING 0x20
+#define SYSWDT_STREAK 0x24
+
+#define SYSWDT_CTRL_ENABLE 1
+#define SYSWDT_CTRL_RESYNC_OFF 2
 
 #define SYSWDT_CAUSE_NONE 0
 #define SYSWDT_CAUSE_TIMEOUT 1
 #define SYSWDT_CAUSE_BAD_KICK 2
 #define SYSWDT_CAUSE_FAULT 3
+#define SYSWDT_CAUSE_SOFTWARE 4
+#define SYSWDT_CAUSE_RESYNC 5
+
+// Reset the SoC now. Does not return. The image loader reloads the program
+// from flash first, if an image is there.
+static inline void syswdt_reset(uint32_t base) {
+  DEV_WRITE(base + SYSWDT_RESET, PROTECT_KEY);
+  while (1) {
+  }
+}
+
+// Triplicated core: non-zero when a core has been outvoted and the SoC will
+// be reset to bring it back into step. Call syswdt_resync_point() where a
+// reset is safe (between jobs, outputs idle) so it happens there rather than
+// at the deadline.
+static inline uint32_t syswdt_resync_pending(uint32_t base) { return DEV_READ(base + SYSWDT_PENDING); }
+
+static inline void syswdt_resync_point(uint32_t base) {
+  if (syswdt_resync_pending(base)) syswdt_reset(base);
+}
 
 static inline void syswdt_start(uint32_t base, uint32_t timeout) {
   DEV_WRITE(base + SYSWDT_TIMEOUT, timeout);

@@ -8,10 +8,12 @@ set opts [lrange $argv 1 end]
 if {"nobrampwr" in $opts} {
   set_property -name {STEPS.OPT_DESIGN.ARGS.MORE OPTIONS} -value {-retarget -propconst -sweep -bufg_opt -shift_register_opt} -objects [get_runs impl_1]
 }
-# "perf": Vivado's timing-driven strategies, with physical optimisation after
-# routing, for designs that miss timing with the defaults.
+# "perf": Vivado's timing-driven implementation strategy, with physical
+# optimisation after routing, for designs that miss timing with the defaults.
+# Synthesis keeps its defaults: the performance synthesis strategy turns off
+# LUT sharing, and C4 then needs more LUTs than the device has.
 if {"perf" in $opts} {
-  set_property strategy Flow_PerfOptimized_high [get_runs synth_1]
+  set_property strategy {Vivado Synthesis Defaults} [get_runs synth_1]
   set_property strategy Performance_ExplorePostRoutePhysOpt [get_runs impl_1]
   if {"nobrampwr" in $opts} {
     # opt_design takes either a directive or a list of steps, not both

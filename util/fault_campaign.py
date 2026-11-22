@@ -6,12 +6,13 @@ fault, and sorts each faulty run by what happened:
 
   masked      right result, nothing raised
   corrected   right result; the fault was corrected on the way (ECC RAM) or
-              outvoted (triplicated core), and counted
+              outvoted (triplicated core, then brought back into step by a
+              reset at the workload's resync point), and counted
   sdc         wrong result, nothing raised (silent data corruption)
   alert       an Ibex alert was raised (the system watchdog then resets the
               SoC on a major alert)
   watchdog    the system watchdog reset the SoC after a hang or a bad kick
-  trap        the core took an exception
+  trap        the core took an exception (the workload then resets the SoC)
   garbled     the run ended, but its report line was corrupted (undetected)
   hang        still running at the time limit, with nothing detected
 
@@ -82,14 +83,18 @@ def classify(log, golden, out='', timed_out=False):
     resets, kind, value, counts = parse(log)
     alert_seen = 'FI: major alert' in out
     raised = alert_seen or (counts is not None and sum(counts[:3]) > 0)
-    if resets:
-        det = 'alert' if (3 in resets or raised) else 'watchdog'
-    elif kind == 'TRAP':
-        det = 'alert' if raised else 'trap'
-    elif raised:
+    trapped = 'FI: TRAP' in log
+    # Reset causes: 1 timeout, 2 bad kick, 3 fault (major alert), 4 software
+    # (the workload after an exception or at a resync point), 5 resync deadline.
+    resync = 'FI: RESYNC' in log or 5 in resets
+    if 3 in resets or raised:
         det = 'alert'
+    elif trapped or kind == 'TRAP':
+        det = 'trap'
+    elif resets and not (resync and set(resets) <= {4, 5}):
+        det = 'watchdog'
     else:
-        det = None
+        det = None  # nothing, or only a resync after an outvote
     if kind is None:
         return (det or ('hang' if timed_out else 'garbled')), False
     ok = kind == 'RESULT' and value == golden
@@ -97,7 +102,7 @@ def classify(log, golden, out='', timed_out=False):
         return det, ok
     if not ok:
         return 'sdc', False
-    if counts[4] > 0 or counts[6] > 0:
+    if counts[4] > 0 or counts[6] > 0 or resync:
         return 'corrected', True
     return 'masked', True
 

@@ -10,8 +10,12 @@
 //   FI: RESET <cause>
 // and runs the kernel again from the start, so the final RESULT shows
 // whether it recovered. An exception prints
-//   FI: TRAP <mcause> ALERTS ...
-// and stops.
+//   FI: TRAP <mcause>
+// and resets the SoC, as flight firmware would. In the triplicated core
+// build, a core outvoted during the run is brought back into step before
+// the result is printed: the program prints
+//   FI: RESYNC
+// and resets the SoC, then runs again.
 // Output goes through the simulator control block, not the UART, so a run
 // takes a few hundred thousand cycles.
 #include <stdint.h>
@@ -52,7 +56,8 @@ void fi_trap(void) __attribute__((interrupt));
 void fi_trap(void) {
   puts("FI: TRAP ");
   puthex(get_mcause());
-  report();
+  putchar('\n');
+  syswdt_reset(SYSWDT_BASE);
 }
 
 static uint32_t crc32(uint32_t crc, const uint32_t *p, int words) {
@@ -111,6 +116,13 @@ int main(void) {
 
     sig = crc32(sig, c, N * N);
     sig = crc32(sig, data, SORT_N);
+  }
+
+  // A safe point: if a core was outvoted, reset now rather than at the
+  // system watchdog's resync deadline.
+  if (syswdt_resync_pending(SYSWDT_BASE)) {
+    puts("FI: RESYNC\n");
+    syswdt_reset(SYSWDT_BASE);
   }
 
   puts("FI: RESULT ");

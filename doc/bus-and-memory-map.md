@@ -152,14 +152,20 @@ Notes:
   14), 2 the die temperature (every heater channel). A guarded channel is off
   until the interlock is armed, as with the heater watchdog. It reads the
   samples xadc_host already takes, so it adds no bus traffic.
-- **System watchdog registers:** CTRL +0x00 (bit 0 ENABLE; cannot be cleared
-  until power-on reset), TIMEOUT +0x04 (reset 100,000,000 = 2 s; locked once
-  enabled), KICK +0x08 (the key restarts the count; any other value resets the
-  SoC), CAUSE +0x0C (last reset: 0 none, 1 timeout, 2 bad kick, 3 fault;
-  write the key to clear), COUNT +0x10, RESETS +0x14. A reset holds the core
-  and every block except this one, the error counters and the debug module
-  for 16 clocks. An Ibex major alert resets the SoC whether or not it is
-  enabled. It stays enabled through its own resets.
+- **System watchdog registers:** CTRL +0x00 (bit 0 ENABLE, cannot be cleared
+  until power-on reset; bit 1 RESYNC_OFF, write 1 to stop resync resets),
+  TIMEOUT +0x04 (reset 2 s of clocks; locked once enabled), KICK +0x08 (the
+  key restarts the count; any other value resets the SoC), CAUSE +0x0C (last
+  reset: 0 none, 1 timeout, 2 bad kick, 3 fault, 4 software, 5 resync; write
+  the key to clear), COUNT +0x10, RESETS +0x14, RESET +0x18 (write the key to
+  reset the SoC at once), RESYNC +0x1C (clocks from a triplicated-core
+  outvote to the forced reset; reset 100 ms of clocks; locked once enabled),
+  PENDING +0x20 (clocks left before that reset, 0 if none is due), STREAK
+  +0x24 (resync resets in a row; after three, resync resets stop until
+  power-on, for a core that has failed for good). A reset holds the core and
+  every block except this one, the error counters and the debug module for 16
+  clocks. An Ibex major alert resets the SoC whether or not it is enabled, and
+  so does the resync deadline. It stays enabled through its own resets.
 - **Error counters registers:** COUNT *n* at +0x00 + 4*n* for events 0–12
   (0 Ibex minor alert, 1 Ibex major alert, 2 Ibex bus alert, 3 bus error
   response to the core, 4 heater watchdog expiry, 5 thermal interlock trip,
@@ -229,6 +235,7 @@ Notes:
 | 20 Nov 2026 | Heater watchdog populated at its reserved address. | A crash or a hang must not leave a heater on. |
 | 21 Nov 2026 | QSPI weight streamer, camera capture and frame buffer populated at their reserved addresses. | Model weights from flash and the layer image. |
 | 21 Nov 2026 | Error counters populated at their reserved address. Thermal interlock added at `0x1001_4000` and system watchdog at `0x1001_5000`, in unused space after the WP2 block; nothing moves. | Hardware protection that does not depend on firmware, and the event counts the fault-injection campaign reads. |
+| 22 Nov 2026 | System watchdog gains RESET (+0x18), RESYNC (+0x1C), PENDING (+0x20), STREAK (+0x24), CTRL bit 1 and CAUSE values 4 and 5. | Firmware resets on an unexpected exception; the triplicated core is brought back into step after an outvote. |
 | 21 Nov 2026 | Scrubber and SEM interface populated at their reserved addresses; program reload added at `0x1001_6000`. The bus may hold a host's grant for one clock after a partial store to the ECC RAM, and while the RAM's power-on pass or a reload runs; `rvalid` timing is unchanged. | Memory ECC (stores of less than a word are read-modify-write), configuration-memory scrubbing, and recovery from a corrupted RAM image. |
 | 1 Nov 2026 | XADC interface populated at its reserved address. | On-chip temperature and supply readings, needed for the power and thermal measurements. |
 | 1 Nov 2026 | I²C master populated at its reserved address. SPI instance set to mode 0 (it was built as mode 1). | First sensor bus. The SPI block test and its timing fix cover mode 0, but the system used mode 1. |
