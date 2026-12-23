@@ -59,8 +59,8 @@ Every window is a power of two and aligned to its size. A device is selected by
 
 | Base | Size | Block | Status |
 |---|---|---|---|
-| `0x0000_0000` | 128 KiB | Instruction RAM (BRAM); Ibex boots at `0x0000_0080` | Populated, holds code and data for now |
-| `0x0002_0000` | 128 KiB | Data RAM (BRAM), 64 KiB to be populated | Reserved |
+| `0x0000_0000` | 128 KiB | Instruction RAM (BRAM); Ibex boots at `0x0000_0080` | Populated: code, read-only data, initial values of `.data` |
+| `0x0002_0000` | 128 KiB | Data RAM (BRAM), 48 KiB populated | Populated: `.data`, `.bss`, stack |
 | `0x0004_0000` | 128 KiB | Frame buffer (BRAM), 75 KiB used for 320×240 greyscale | Populated |
 | `0x1000_0000` | 4 KiB | GPIO: LEDs, switches, buttons | Populated |
 | `0x1000_1000` | 4 KiB | UART | Populated |
@@ -80,20 +80,26 @@ Every window is a power of two and aligned to its size. A device is selected by
 | `0x1001_4000` | 4 KiB | Thermal interlock (WP2) | Populated |
 | `0x1001_5000` | 4 KiB | System watchdog (WP2) | Populated |
 | `0x1001_6000` | 4 KiB | Program reload from flash (WP2) | Populated |
+| `0x1001_7000` | 4 KiB | Data RAM scrubber (WP2) | Populated |
 | `0x1A11_0000` | 64 KiB | Debug module (JTAG) | Populated |
 
 Everything else is unmapped and faults.
 
 Notes:
 
-- **Data and code share the IRAM window for now.** The linker script keeps
-  both in the first 128 KiB, with the stack in its top 8 KiB. When the data RAM
-  is populated, only `sw/common/link.ld` changes.
+- **Code in the IRAM, data in the data RAM.** The linker script
+  (`sw/common/link.ld`) puts code, read-only data and the initial values of
+  `.data` in the IRAM, and `.data`, `.bss` and an 8 KiB stack (at the top) in
+  the 48 KiB data RAM. `crt0` copies `.data` across at every start, a system
+  watchdog reset included, so a reload from flash restores it too.
 - **Windows are bigger than the memory behind them.** Block RAM gives 300 KB
-  usable (75 tiles of 4 KB; see the build guide). The data RAM gets 64 KiB of
-  its 128 KiB window so that everything fits. Accesses to the unpopulated part
-  of a window are not guaranteed to fault, so firmware must stay inside the
-  populated size.
+  usable (75 tiles of 4 KB; see the build guide). The data RAM gets 48 KiB of
+  its 128 KiB window: in the hardened builds the RAMs' ECC check bits take
+  tiles of their own, and 48 KiB is the most that fits beside them. A load or
+  store in the data RAM window beyond 48 KiB gets an error response (an access
+  fault) rather than reaching an alias. In the other windows, accesses to the
+  unpopulated part are not guaranteed to fault, so firmware must stay inside
+  the populated size.
 - **The frame buffer window is 128 KiB** because a 75 KiB buffer needs a
   power-of-two window. The 53 KiB left over is not backed by memory.
 - **Simulation control** prints characters to the Verilator log (byte write
@@ -166,15 +172,17 @@ Notes:
   every block except this one, the error counters and the debug module for 16
   clocks. An Ibex major alert resets the SoC whether or not it is enabled, and
   so does the resync deadline. It stays enabled through its own resets.
-- **Error counters registers:** COUNT *n* at +0x00 + 4*n* for events 0–12
+- **Error counters registers:** COUNT *n* at +0x00 + 4*n* for events 0–14
   (0 Ibex minor alert, 1 Ibex major alert, 2 Ibex bus alert, 3 bus error
   response to the core, 4 heater watchdog expiry, 5 thermal interlock trip,
-  6 system watchdog reset, 7 RAM ECC correction, 8 RAM ECC uncorrectable
-  error, 9 triplicated core outvoted, 10 program reloaded, 11 SEM correction,
-  12 SEM uncorrectable error), LEVEL +0x40, SEEN +0x44 (events since the last
+  6 system watchdog reset, 7 instruction RAM ECC correction, 8 instruction
+  RAM ECC uncorrectable error, 9 triplicated core outvoted, 10 program
+  reloaded, 11 SEM correction, 12 SEM uncorrectable error, 13 data RAM ECC
+  correction, 14 data RAM ECC uncorrectable error), LEVEL +0x40, SEEN +0x44 (events since the last
   clear), CLEAR +0x48 (write the key). Counts saturate at 2³² − 1 and survive
   a system watchdog reset. An input that stays high counts once.
-- **Scrubber registers** (hardened builds; in the baseline they read 0 except
+- **Scrubber registers**, the same at `0x1001_2000` (instruction RAM) and
+  `0x1001_7000` (data RAM) (hardened builds; in the baseline they read 0 except
   STATUS): CTRL +0x00 (bit 0 scrub, reset on; bit 1 LOCK), INTERVAL +0x04
   (idle clocks between scrub reads, reset 255), ADDR +0x08, PASSES +0x0C,
   FIXED +0x10 (words corrected and written back), CORRECTED +0x14 (single-bit
@@ -183,7 +191,8 @@ Notes:
   done), and a test hook: INJ_ADDR +0x24, INJ_DATA +0x28, INJ_CHECK +0x2C,
   INJECT +0x30 (write the key to flip those stored bits). The RAM stores 7
   check bits per word; a double-bit error is an error response, so the core
-  takes an access fault.
+  takes an access fault. The scrubber leaves at least one clock between two of
+  its reads, so a word whose write-back the bus blocked is read again.
 - **SEM registers:** STATUS +0x00 (the controller's eight status pins),
   CORRECTIONS +0x04, UNCORR +0x08, HEARTBEATS +0x0C, INJ_LO +0x10, INJ_HI
   +0x14, INJECT +0x18 (write the key to send INJ_HI:INJ_LO as a command; reads
@@ -237,5 +246,6 @@ Notes:
 | 21 Nov 2026 | Error counters populated at their reserved address. Thermal interlock added at `0x1001_4000` and system watchdog at `0x1001_5000`, in unused space after the WP2 block; nothing moves. | Hardware protection that does not depend on firmware, and the event counts the fault-injection campaign reads. |
 | 22 Nov 2026 | System watchdog gains RESET (+0x18), RESYNC (+0x1C), PENDING (+0x20), STREAK (+0x24), CTRL bit 1 and CAUSE values 4 and 5. | Firmware resets on an unexpected exception; the triplicated core is brought back into step after an outvote. |
 | 21 Nov 2026 | Scrubber and SEM interface populated at their reserved addresses; program reload added at `0x1001_6000`. The bus may hold a host's grant for one clock after a partial store to the ECC RAM, and while the RAM's power-on pass or a reload runs; `rvalid` timing is unchanged. | Memory ECC (stores of less than a word are read-modify-write), configuration-memory scrubbing, and recovery from a corrupted RAM image. |
+| 23 Dec 2026 | Data RAM populated with 48 KiB, not 64 KiB; addresses unchanged. Its scrubber added at `0x1001_7000`, in unused space after the WP2 block. An access beyond 48 KiB in the data RAM window gets an error response. Error counters gain events 13 and 14 (data RAM ECC). `.data`, `.bss` and the stack move to the data RAM. | With ECC the RAMs' check bits take 7 tiles for the IRAM and 3 for a 48 KiB data RAM; a 64 KiB data RAM (16 + 3.5 tiles) would bring the hardened builds to 79 of 75 tiles. |
 | 1 Nov 2026 | XADC interface populated at its reserved address. | On-chip temperature and supply readings, needed for the power and thermal measurements. |
 | 1 Nov 2026 | I²C master populated at its reserved address. SPI instance set to mode 0 (it was built as mode 1). | First sensor bus. The SPI block test and its timing fix cover mode 0, but the system used mode 1. |

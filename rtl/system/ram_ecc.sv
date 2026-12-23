@@ -48,6 +48,10 @@
 module ram_ecc #(
   parameter bit          Ecc             = 1'b1,
   parameter int unsigned Depth           = 32768,
+  // 0: one array (Depth a power of two). Otherwise banks of BankWords words,
+  // so a depth that is not a power of two takes only the tiles it needs
+  // (ram_2p_banked.sv). Accesses at or beyond Depth must not reach the block.
+  parameter int unsigned BankWords       = 0,
   parameter              MemInitFile     = "",
   parameter logic [31:0] Key             = 32'h5AFE_C0DE,
   parameter logic [31:0] DefaultInterval = 32'd255,
@@ -126,15 +130,14 @@ module ram_ecc #(
   logic          c_req, c_we;
   logic [Aw-1:0] c_addr;
 
-  prim_ram_2p #(
+  ram_2p_banked #(
     .Width          (32),
     .Depth          (Depth),
     .DataBitsPerMask(8),
+    .BankWords      (BankWords),
     .MemInitFile    (MemInitFile)
   ) u_ram (
-    .clk_a_i  (clk_i),
-    .clk_b_i  (clk_i),
-    .cfg_i    ('0),
+    .clk_i    (clk_i),
     .a_req_i  (p_req),
     .a_write_i(p_we),
     .a_addr_i (p_addr),
@@ -150,14 +153,13 @@ module ram_ecc #(
   );
 
   if (Ecc) begin : g_check
-  prim_ram_2p #(
+  ram_2p_banked #(
     .Width          (7),
     .Depth          (Depth),
-    .DataBitsPerMask(7)
+    .DataBitsPerMask(7),
+    .BankWords      (BankWords)
   ) u_check (
-    .clk_a_i  (clk_i),
-    .clk_b_i  (clk_i),
-    .cfg_i    ('0),
+    .clk_i    (clk_i),
     .a_req_i  (c_req),
     .a_write_i(c_we),
     .a_addr_i (c_addr),
@@ -236,8 +238,13 @@ module ram_ecc #(
   assign do_inj_wb   = port_free && rd_q == RdInj;
   assign do_core     = init_done_q && rd_q != RdRmw && a_req_i;
   assign do_inj_rd   = Ecc && port_free && !do_scrub_wb && !do_inj_wb && inj_pend_q && rd_q != RdInj;
+  // Not in the clock that evaluates the previous scrub read: whether the
+  // address moves on is decided there, and a read issued alongside it would
+  // use the old address, so a word whose write-back was blocked would be
+  // skipped instead of read again (with INTERVAL 0, where reads could
+  // otherwise come every clock).
   assign do_scrub_rd = Ecc && port_free && !do_scrub_wb && !do_inj_wb && !do_inj_rd && scrub_en_q &&
-                       idle_q >= interval_q;
+                       rd_q != RdScrub && idle_q >= interval_q;
 
   always_comb begin
     p_req   = 1'b0;

@@ -11,7 +11,7 @@ import os
 import re
 import sys
 
-BLOCKS = ['u_top', 'g_tmr.u_top_b', 'g_tmr.u_top_c', 'u_ibex_core', 'u_ibex_lockstep', 'register_file_i', 'u_ram', 'u_bus',
+BLOCKS = ['u_top', 'g_tmr.u_top_b', 'g_tmr.u_top_c', 'u_ibex_core', 'u_ibex_lockstep', 'register_file_i', 'u_ram', 'u_dram', 'u_bus',
           'u_tguard', 'u_syswdt', 'u_errcnt', 'u_wdog', 'u_qspi', 'u_cam', 'u_motion',
           'u_pwm', 'u_spi', 'u_i2c', 'u_uart', 'u_xadc', 'u_gpio', 'u_timer', 'gen_dm_top.u_dm_top']
 

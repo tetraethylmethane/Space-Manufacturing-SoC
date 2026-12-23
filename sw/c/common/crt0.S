@@ -48,6 +48,22 @@ reset_handler:
 _start:
   .global _start
 
+  /* copy .data from its load address in the instruction RAM to the data
+     RAM, on every start (a reset by the system watchdog included) */
+  la x25, _sidata
+  la x26, _sdata
+  la x27, _edata
+
+  bge x26, x27, copy_loop_end
+
+copy_loop:
+  lw x28, 0(x25)
+  sw x28, 0(x26)
+  addi x25, x25, 4
+  addi x26, x26, 4
+  blt x26, x27, copy_loop
+copy_loop_end:
+
   /* clear BSS */
   la x26, _bss_start
   la x27, _bss_end
@@ -57,7 +73,7 @@ _start:
 zero_loop:
   sw x0, 0(x26)
   addi x26, x26, 4
-  ble x26, x27, zero_loop
+  blt x26, x27, zero_loop
 zero_loop_end:
 
 

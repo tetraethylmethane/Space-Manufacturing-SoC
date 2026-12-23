@@ -5,7 +5,7 @@
 // The Ibex demo system, which instantiates and connects the following blocks:
 // - Memory bus.
 // - Ibex top module.
-// - RAM memory to contain code and data.
+// - Instruction RAM (code and read-only data) and data RAM (48 KiB).
 // - GPIO driving logic.
 // - UART for serial communication.
 // - Timer.
@@ -20,7 +20,7 @@
 // - Thermal interlock: heaters off in hardware when a reading leaves its window.
 // - System watchdog: resets the SoC when firmware stops, or on a major alert.
 // - Error counters: alerts, bus errors and protection events.
-// - Main RAM with SECDED ECC and a scrubber (hardened configurations).
+// - Both RAMs with SECDED ECC and a scrubber (hardened configurations).
 // - Program reload from flash after a system watchdog reset.
 // - Registers for the SEM controller (configuration memory scrubbing and
 //   error injection), which the board top level provides.
@@ -151,6 +151,10 @@ module ibex_demo_system #(
   localparam logic [31:0] SCRUB_START    = soc_pkg::SCRUB_BASE;
   localparam logic [31:0] RELOAD_START   = soc_pkg::RELOAD_BASE;
   localparam logic [31:0] SEM_START      = soc_pkg::SEM_BASE;
+  localparam logic [31:0] DSCRUB_START   = soc_pkg::DSCRUB_BASE;
+  localparam logic [31:0] DRAM_START     = soc_pkg::DRAM_BASE;
+  localparam logic [31:0] DRAM_MASK      = ~(soc_pkg::DRAM_SIZE-1);
+  localparam logic [31:0] DRAM_USED      = soc_pkg::DRAM_USED;
 
   localparam bit MemEcc        = HardenConfig >= 1;
   localparam bit CoreRfEcc     = HardenConfig >= 1;
@@ -195,11 +199,13 @@ module ibex_demo_system #(
     Scrub,
     Reload,
     Sem,
+    Dram,
+    Dscrub,
     SimCtrl,
     DbgDev
   } bus_device_e;
 
-  localparam int NrDevices = DBG ? 21 : 20;
+  localparam int NrDevices = DBG ? 23 : 22;
   localparam int NrHosts   = DBG ? 2 : 1;
 
   // Interrupts.
@@ -304,6 +310,10 @@ module ibex_demo_system #(
   assign cfg_device_addr_mask[Reload]  = PERIPH_MASK;
   assign cfg_device_addr_base[Sem]     = SEM_START;
   assign cfg_device_addr_mask[Sem]     = PERIPH_MASK;
+  assign cfg_device_addr_base[Dram]    = DRAM_START;
+  assign cfg_device_addr_mask[Dram]    = DRAM_MASK;
+  assign cfg_device_addr_base[Dscrub]  = DSCRUB_START;
+  assign cfg_device_addr_mask[Dscrub]  = PERIPH_MASK;
   assign cfg_device_addr_base[SimCtrl] = SIM_CTRL_START;
   assign cfg_device_addr_mask[SimCtrl] = PERIPH_MASK;
 
@@ -330,6 +340,7 @@ module ibex_demo_system #(
   assign device_err[Scrub]   = 1'b0;
   assign device_err[Reload]  = 1'b0;
   assign device_err[Sem]     = 1'b0;
+  assign device_err[Dscrub]  = 1'b0;
   assign device_err[SimCtrl] = 1'b0;
 
   for (genvar h = 0; h < NrHosts; h++) begin : g_host_hold
@@ -398,29 +409,36 @@ module ibex_demo_system #(
   // ECC RAM carry the check bits it stores, so the check runs from the RAM
   // cell to the core; anything else gets bits generated here.
   localparam int unsigned NCores = CoreTmr ? 3 : 1;
-  logic [6:0]  instr_rdata_intg, data_rdata_intg, mem_instr_rintg, ram_a_rintg;
-  logic        core_instr_err, mem_instr_err, core_ram_q;
+  logic [6:0]  instr_rdata_intg, data_rdata_intg, mem_instr_rintg, ram_a_rintg, dram_rintg;
+  logic        core_instr_err, mem_instr_err, core_ram_q, core_dram_q;
   logic        alert_minor, alert_major_internal, alert_major_bus, tmr_mismatch;
   if (CoreBusIntg) begin : g_intg
     logic [38:0] instr_cw, data_cw;
     prim_secded_inv_39_32_enc u_instr_intg (.data_i(core_instr_rdata), .data_o(instr_cw));
     prim_secded_inv_39_32_enc u_data_intg  (.data_i(host_rdata[CoreD]), .data_o(data_cw));
     assign instr_rdata_intg = (MemEcc && !core_instr_sel_dbg) ? mem_instr_rintg : instr_cw[38:32];
-    assign data_rdata_intg  = (MemEcc && core_ram_q) ? ram_a_rintg : data_cw[38:32];
+    assign data_rdata_intg  = (MemEcc && core_ram_q)  ? ram_a_rintg :
+                              (MemEcc && core_dram_q) ? dram_rintg  : data_cw[38:32];
     logic unused_cw;
     assign unused_cw = ^{instr_cw[31:0], data_cw[31:0]};
   end else begin : g_no_intg
     assign instr_rdata_intg = '0;
     assign data_rdata_intg  = '0;
     logic unused_intg;
-    assign unused_intg = ^{mem_instr_rintg, ram_a_rintg, core_ram_q};
+    assign unused_intg = ^{mem_instr_rintg, ram_a_rintg, dram_rintg, core_ram_q, core_dram_q};
   end
 
-  // The response the core is waiting for comes from the RAM.
+  // The response the core is waiting for comes from the RAM or from the
+  // populated part of the data RAM (an access beyond it gets an error
+  // response with bits generated here).
   always_ff @(posedge clk_sys_i or negedge rst_soc_n) begin
-    if (!rst_soc_n) core_ram_q <= 1'b0;
-    else if (host_req[CoreD] && host_gnt[CoreD]) begin
-      core_ram_q <= (host_addr[CoreD] & MEM_MASK) == MEM_START;
+    if (!rst_soc_n) begin
+      core_ram_q  <= 1'b0;
+      core_dram_q <= 1'b0;
+    end else if (host_req[CoreD] && host_gnt[CoreD]) begin
+      core_ram_q  <= (host_addr[CoreD] & MEM_MASK) == MEM_START;
+      core_dram_q <= (host_addr[CoreD] & DRAM_MASK) == DRAM_START &&
+                     (host_addr[CoreD] & ~DRAM_MASK) < DRAM_USED;
     end
   end
 
@@ -708,7 +726,7 @@ module ibex_demo_system #(
   assign device_rvalid[Ram] = ram_a_rvalid && !reload_busy;
   assign device_rdata[Ram]  = ram_a_rdata;
   assign device_err[Ram]    = ram_a_err && !reload_busy;
-  assign bus_hold = ram_hold | reload_busy;
+  assign bus_hold = ram_hold | dram_hold | reload_busy;
 
   ram_ecc #(
     .Ecc        ( MemEcc       ),
@@ -747,6 +765,68 @@ module ibex_demo_system #(
     .ce_o(ecc_ce),
     .ue_o(ecc_ue)
   );
+
+  // Data RAM: 48 KiB populated in its 128 KiB window, built as three banks of
+  // 4K words so it takes 12 tiles (and 3 for check bits with MemEcc) rather
+  // than those of a 64 KiB array. Same ECC and scrubber as the main RAM, with
+  // its registers at DSCRUB_BASE; no fetch port. An access beyond the
+  // populated part does not reach the RAM (it would alias) and gets an error
+  // response, so the core takes a load or store access fault.
+  logic        dram_req, dram_oob, dram_oob_q, dram_rvalid, dram_err, dram_hold;
+  logic        dram_init_done, dram_ce, dram_ue;
+  logic [31:0] dram_rdata;
+  assign dram_oob = (device_addr[Dram] & ~DRAM_MASK) >= DRAM_USED;
+  assign dram_req = device_req[Dram] && !dram_oob;
+
+  always_ff @(posedge clk_sys_i or negedge rst_soc_n) begin
+    if (!rst_soc_n) dram_oob_q <= 1'b0;
+    else            dram_oob_q <= device_req[Dram] && dram_oob;
+  end
+
+  assign device_rvalid[Dram] = dram_rvalid || dram_oob_q;
+  assign device_rdata[Dram]  = dram_oob_q ? '0 : dram_rdata;
+  assign device_err[Dram]    = dram_err || dram_oob_q;
+
+  ram_ecc #(
+    .Ecc      ( MemEcc                ),
+    .Depth    ( DRAM_USED / 4         ),
+    .BankWords( 4096                  )
+  ) u_dram (
+    .clk_i (clk_sys_i),
+    .rst_ni(rst_sys_ni),
+
+    .a_req_i    (dram_req),
+    .a_we_i     (device_we[Dram]),
+    .a_be_i     (device_be[Dram]),
+    .a_addr_i   (device_addr[Dram]),
+    .a_wdata_i  (device_wdata[Dram]),
+    .a_rvalid_o (dram_rvalid),
+    .a_rdata_o  (dram_rdata),
+    .a_rintg_o  (dram_rintg),
+    .a_err_o    (dram_err),
+    .hold_o     (dram_hold),
+    .init_done_o(dram_init_done),
+
+    .b_req_i  (1'b0),
+    .b_addr_i ('0),
+    .b_rdata_o(),
+    .b_rintg_o(),
+    .b_err_o  (),
+
+    .reg_req_i   (device_req[Dscrub]),
+    .reg_addr_i  (device_addr[Dscrub]),
+    .reg_we_i    (device_we[Dscrub]),
+    .reg_be_i    (device_be[Dscrub]),
+    .reg_wdata_i (device_wdata[Dscrub]),
+    .reg_rvalid_o(device_rvalid[Dscrub]),
+    .reg_rdata_o (device_rdata[Dscrub]),
+
+    .ce_o(dram_ce),
+    .ue_o(dram_ue)
+  );
+
+  logic unused_dram;
+  assign unused_dram = dram_init_done;
 
   gpio #(
     .GpiWidth ( GpiWidth ),
@@ -944,7 +1024,7 @@ module ibex_demo_system #(
   );
 
   err_counters #(
-    .Events(13),
+    .Events(15),
     .Config(32'(HardenConfig))
   ) u_errcnt (
     .clk_i (clk_sys_i),
@@ -958,7 +1038,7 @@ module ibex_demo_system #(
     .device_rvalid_o(device_rvalid[Fdir]),
     .device_rdata_o (device_rdata[Fdir]),
 
-    .event_i({sem_uncorrectable, sem_correction, reload_loaded, tmr_mismatch, ecc_ue, ecc_ce, syswdt_reset, tguard_trip,
+    .event_i({dram_ue, dram_ce, sem_uncorrectable, sem_correction, reload_loaded, tmr_mismatch, ecc_ue, ecc_ce, syswdt_reset, tguard_trip,
               wdog_expired, core_bus_err, alert_major_bus, alert_major_internal, alert_minor})
   );
 

@@ -6,10 +6,13 @@ OUTPUT_ARCH(riscv)
 
 MEMORY
 {
-    /* The IRAM window (0x0000_0000, 128 KiB) holds code and data until the
-       separate DRAM at 0x0002_0000 is populated; see doc/bus-and-memory-map.md. */
-    ram         : ORIGIN = 0x00000000, LENGTH = 0x1E000 /* 120 KiB */
-    stack       : ORIGIN = 0x0001E000, LENGTH = 0x02000 /*   8 KiB */
+    /* Code, read-only data and the initial values of .data in the
+       instruction RAM; .data, .bss and the stack in the data RAM, of which
+       48 KiB is populated (see doc/bus-and-memory-map.md). crt0 copies .data
+       across at every start. */
+    ram         : ORIGIN = 0x00000000, LENGTH = 0x20000 /* 128 KiB */
+    dram        : ORIGIN = 0x00020000, LENGTH = 0x0A000 /*  40 KiB */
+    stack       : ORIGIN = 0x0002A000, LENGTH = 0x02000 /*   8 KiB */
 }
 
 /* Stack information variables */
@@ -86,6 +89,15 @@ SECTIONS
         . = ALIGN(4);
     } > ram
 
+    /* Test only: words kept in the instruction RAM, so the peripheral test
+       can exercise that RAM's ECC with data accesses. Not initialised. */
+    .iram_bss (NOLOAD) : {
+        . = ALIGN(4);
+        *(.iram_bss)
+        *(.iram_bss.*)
+        . = ALIGN(4);
+    } > ram
+
     .data : {
         . = ALIGN(4);
         _sidata = LOADADDR(.data);
@@ -98,7 +110,7 @@ SECTIONS
         *(.data.*)
         . = ALIGN(4);
         _edata = .;
-    } > ram
+    } > dram AT > ram
 
     .bss :
     {
@@ -112,7 +124,7 @@ SECTIONS
         *(COMMON)
         _bss_end = .;
         . = ALIGN(4);
-    } > ram
+    } > dram
     /* Rust dependency */
     _sbss = _bss_start;
     _ebss = _bss_end;
