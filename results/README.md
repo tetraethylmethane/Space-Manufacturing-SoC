@@ -83,6 +83,28 @@ core's instruction register through the vote (30 logic levels) on a nearly
 full device, so anything added to it will need another look. None has been
 run on the board yet.
 
+### With the 48 KB data RAM (24 Dec 2026)
+
+The data RAM (`u_dram`, 12 tiles, plus 3 for its check bits in C1–C4)
+fills the block RAM and lengthens the load path, so the ladder was built
+again. Board builds, same settings as above (`perf`; C4 also `nobrampwr`):
+
+| | C0 50 MHz | C1 40 MHz | C3 40 MHz | C4 40 MHz | C4 35 MHz |
+|---|---|---|---|---|---|
+| LUTs | 12,685 | 16,094 (+27 %) | 20,132 (+59 %) | 26,500 | 26,346 (+108 %) |
+| FFs | 11,216 | 13,206 | 16,089 | 19,022 | 19,022 |
+| BRAM tiles | 64.5 | 74.5 | 74.5 | 74.5 | 74.5 |
+| WNS | +0.059 ns | +1.107 ns | +0.558 ns | −0.429 ns | +0.455 ns |
+
+C4 no longer meets 40 MHz. Its worst path runs from one core's instruction
+register to the write port of the instruction RAM's check bits, and three
+quarters of its delay is routing on a device with 81 % of its LUTs used. C4
+therefore runs at 35 MHz (`--SysClkMHz=35`, firmware built with
+`-DSYSCLK_FREQ=35000000`); `clkgen_boolean` takes the PLL's VCO to
+1,400 MHz for that clock. C2 was not rebuilt. With the hierarchy kept, the
+builds miss by more (C1 −0.099 ns, C3 −0.839 ns, C4 at 40 MHz −2.645 ns;
+C0 +0.089 ns), so only the board builds decide the clock.
+
 Where the cost goes (LUTs / FFs, 40 MHz builds):
 
 | Block | C0 | C1 | C3 | C4 |
