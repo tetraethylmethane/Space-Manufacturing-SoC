@@ -133,11 +133,10 @@ switches there.
 | `build_dram_board_c1_40` | C1, 40 MHz | `periph_test` built for 40 MHz |
 | `build_dram_board_c3_40` | C3, 40 MHz | `periph_test` built for 40 MHz |
 | `build_dram_board_c4_35` | C4, 35 MHz (Vivado options `nobrampwr perf`) | `periph_test` built for 35 MHz |
-| `build_board_sem` | C0, 50 MHz, before the data RAM | `sem_campaign` |
+| `build_dram_board_sem` | C0, 50 MHz | `sem_campaign` |
 
 All use Vivado's `perf` option and meet timing (24 Dec 2026; figures in
-`results/README.md`). The SEM bitstream predates the 48 KB data RAM and
-needs rebuilding with the current firmware before the campaign is run.
+`results/README.md`).
 
 The hardened builds print the same as above except `PASS ecc` in place of
 `SKIP ecc`; the UART is still 115,200 baud.
@@ -149,7 +148,7 @@ The hardened builds print the same as above except `PASS ecc` in place of
 configuration memory through it:
 
 ```powershell
-.\util\build_boolean.ps1 -Program -Dir build_board_sem
+.\util\build_boolean.ps1 -Program -Dir build_dram_board_sem
 ```
 
 Open the UART and press reset. Expected:
