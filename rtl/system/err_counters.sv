@@ -12,10 +12,11 @@
 //   0 Ibex minor alert            4 heater watchdog expiry
 //   1 Ibex major alert (internal) 5 thermal interlock trip
 //   2 Ibex major alert (bus)      6 system watchdog reset
-//   3 bus error response          7 ECC RAM correction
-//   8 ECC RAM uncorrectable       9 TMR core outvoted
+//   3 bus error response          7 ECC correction, instruction RAM
+//   8 ECC uncorrectable, instr. RAM 9 TMR core outvoted
 //  10 program reloaded           11 SEM correction (configuration memory)
-//  12 SEM uncorrectable error
+//  12 SEM uncorrectable error    13 ECC correction, data RAM
+//  14 ECC uncorrectable, data RAM
 //
 // Registers, 32-bit accesses:
 //   +0x00 + 4n COUNT_n r  events on input n, saturating at 2^CountWidth - 1

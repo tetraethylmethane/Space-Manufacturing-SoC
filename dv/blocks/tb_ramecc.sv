@@ -2,8 +2,22 @@
 // the power-on pass and scrub passes are quick. Bit flips are made by writing
 // straight into the data and check RAMs; a model tracks each word's value and
 // how many of its stored bits are flipped (0, 1 or 2; never more).
-module tb_ramecc;
+//
+// Built a second time as tb_ramecc_banked (TB_RAMECC_BANKED defined): 768
+// words in three banks of 256, as the data RAM is built (ram_2p_banked.sv).
+`ifdef TB_RAMECC_BANKED
+`define TB_RAMECC_NAME tb_ramecc_banked
+`else
+`define TB_RAMECC_NAME tb_ramecc
+`endif
+module `TB_RAMECC_NAME;
+`ifdef TB_RAMECC_BANKED
+  localparam int unsigned Depth = 768;
+  localparam int unsigned BankWords = 256;
+`else
   localparam int unsigned Depth = 256;
+  localparam int unsigned BankWords = 0;
+`endif
   localparam logic [31:0] Key = 32'h5AFE_C0DE;
   localparam logic [31:0] R = soc_pkg::SCRUB_BASE;
   localparam logic [31:0] Ctrl = R + 'h00, Interval = R + 'h04, SAddr = R + 'h08, Passes = R + 'h0C,
@@ -35,7 +49,7 @@ module tb_ramecc;
 
   `include "bus_tasks.svh"
 
-  ram_ecc #(.Depth(Depth), .DefaultInterval(32'd4)) dut (
+  ram_ecc #(.Depth(Depth), .BankWords(BankWords), .DefaultInterval(32'd4)) dut (
     .clk_i(clk), .rst_ni(rst_n),
     .a_req_i(a_req), .a_we_i(a_we), .a_be_i(a_be), .a_addr_i(a_addr), .a_wdata_i(a_wdata),
     .a_rvalid_o(a_rvalid), .a_rdata_o(a_rdata), .a_rintg_o(a_rintg), .a_err_o(a_err),
@@ -65,17 +79,55 @@ module tb_ramecc;
     return cw ^ 39'h2A00000000;
   endfunction
 
+  // Backdoor access to the stored data and check bits of word i.
+`ifdef TB_RAMECC_BANKED
+  function automatic logic [31:0] raw_data(int i);
+    case (i / BankWords)
+      0:       return dut.u_ram.gen_banked.g_bank[0].u_impl_generic.mem[i % BankWords];
+      1:       return dut.u_ram.gen_banked.g_bank[1].u_impl_generic.mem[i % BankWords];
+      default: return dut.u_ram.gen_banked.g_bank[2].u_impl_generic.mem[i % BankWords];
+    endcase
+  endfunction
+  function automatic logic [6:0] raw_check(int i);
+    case (i / BankWords)
+      0:       return dut.g_check.u_check.gen_banked.g_bank[0].u_impl_generic.mem[i % BankWords];
+      1:       return dut.g_check.u_check.gen_banked.g_bank[1].u_impl_generic.mem[i % BankWords];
+      default: return dut.g_check.u_check.gen_banked.g_bank[2].u_impl_generic.mem[i % BankWords];
+    endcase
+  endfunction
+  task automatic set_data(int i, logic [31:0] v);
+    case (i / BankWords)
+      0:       dut.u_ram.gen_banked.g_bank[0].u_impl_generic.mem[i % BankWords] = v;
+      1:       dut.u_ram.gen_banked.g_bank[1].u_impl_generic.mem[i % BankWords] = v;
+      default: dut.u_ram.gen_banked.g_bank[2].u_impl_generic.mem[i % BankWords] = v;
+    endcase
+  endtask
+  task automatic set_check(int i, logic [6:0] v);
+    case (i / BankWords)
+      0:       dut.g_check.u_check.gen_banked.g_bank[0].u_impl_generic.mem[i % BankWords] = v;
+      1:       dut.g_check.u_check.gen_banked.g_bank[1].u_impl_generic.mem[i % BankWords] = v;
+      default: dut.g_check.u_check.gen_banked.g_bank[2].u_impl_generic.mem[i % BankWords] = v;
+    endcase
+  endtask
+`else
   function automatic logic [31:0] raw_data(int i);
     return dut.u_ram.gen_generic.u_impl_generic.mem[i];
   endfunction
   function automatic logic [6:0] raw_check(int i);
     return dut.g_check.u_check.gen_generic.u_impl_generic.mem[i];
   endfunction
+  task automatic set_data(int i, logic [31:0] v);
+    dut.u_ram.gen_generic.u_impl_generic.mem[i] = v;
+  endtask
+  task automatic set_check(int i, logic [6:0] v);
+    dut.g_check.u_check.gen_generic.u_impl_generic.mem[i] = v;
+  endtask
+`endif
 
   // Flip one stored bit of word i: bit 0-31 data, 32-38 check.
   task automatic flip(int i, int b);
-    if (b < 32) dut.u_ram.gen_generic.u_impl_generic.mem[i][b] = ~dut.u_ram.gen_generic.u_impl_generic.mem[i][b];
-    else        dut.g_check.u_check.gen_generic.u_impl_generic.mem[i][b-32] = ~dut.g_check.u_check.gen_generic.u_impl_generic.mem[i][b-32];
+    if (b < 32) set_data(i, raw_data(i) ^ (32'd1 << b));
+    else        set_check(i, raw_check(i) ^ (7'd1 << (b - 32)));
     m_mask[i][b] = ~m_mask[i][b];
     m_flips[i] = $countones(m_mask[i]);
   endtask
@@ -210,8 +262,8 @@ module tb_ramecc;
       m_val[i] = $urandom();
       m_flips[i] = 0;
       m_mask[i] = '0;
-      dut.u_ram.gen_generic.u_impl_generic.mem[i] = m_val[i];
-      dut.g_check.u_check.gen_generic.u_impl_generic.mem[i] = 7'($urandom());
+      set_data(i, m_val[i]);
+      set_check(i, 7'($urandom()));
     end
     idle(3);
     rst_n = 1;
@@ -371,7 +423,10 @@ module tb_ramecc;
     check(scrub_wbs > 100, $sformatf("random run: scrubber wrote back only %0d words", scrub_wbs));
     check(ce_clocks > 100 && ue_clocks > 10, $sformatf("random run: %0d ce, %0d ue clocks", ce_clocks, ue_clocks));
 
-    // A second power-on reset re-encodes whatever is stored.
+    // A second power-on reset re-encodes whatever is stored. Let the last
+    // access finish first: a partial store writes the clock after its
+    // response, and a reset then would drop the write the model has made.
+    idle(2);
     rst_n = 0; idle(2); rst_n = 1;
     while (!init_done) @(negedge clk);
     for (int i = 0; i < Depth; i++) begin
@@ -383,6 +438,6 @@ module tb_ramecc;
     end
     for (int i = 0; i < Depth; i++) check(clean(i), $sformatf("word %0d not re-encoded", i));
 
-    finish("tb_ramecc");
+    finish(`"`TB_RAMECC_NAME`");
   end
 endmodule

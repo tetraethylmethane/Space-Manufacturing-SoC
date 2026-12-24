@@ -35,6 +35,11 @@
 #define SEM_BASE 0x10013000
 #define SYSWDT_BASE 0x10015000
 #define RELOAD_BASE 0x10016000
+#define DSCRUB_BASE 0x10017000
+
+// Data RAM: 48 KiB populated in a 128 KiB window.
+#define DRAM_BASE 0x00020000
+#define DRAM_USED 0x0000C000
 
 // Verilator only: character output and $finish.
 #define SIM_CTRL_BASE 0x1000F000

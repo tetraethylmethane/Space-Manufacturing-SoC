@@ -3,9 +3,10 @@
 //
 // Plusargs:
 //   +fi_target=N  0 none (golden run), 1 register file, 2 decoded instruction
-//                 register (ID stage), 3 PC of the ID stage, 4 RAM word
+//                 register (ID stage), 3 PC of the ID stage, 4 data RAM word
+//                 (where the workload's arrays are; three banks of 4K words)
 //   +fi_cycle=C   clock cycle after reset at which to flip the bit
-//   +fi_index=I   register number (1-31) or RAM word index
+//   +fi_index=I   register number (1-31) or data RAM word index
 //   +fi_bit=B     bit to flip (0-31)
 //
 // The flip lands on the falling clock edge, between two rising edges, as a
@@ -61,8 +62,15 @@ module fault_inject #(
              ~top_verilator.u_ibex_demo_system.u_top.u_ibex_core.if_stage_i.instr_rdata_id_o[bit_sel];
         3: top_verilator.u_ibex_demo_system.u_top.u_ibex_core.if_stage_i.pc_id_o[bit_sel] <=
              ~top_verilator.u_ibex_demo_system.u_top.u_ibex_core.if_stage_i.pc_id_o[bit_sel];
-        4: top_verilator.u_ibex_demo_system.u_ram.u_ram.gen_generic.u_impl_generic.mem[fi_index][bit_sel] <=
-             ~top_verilator.u_ibex_demo_system.u_ram.u_ram.gen_generic.u_impl_generic.mem[fi_index][bit_sel];
+        4: case (fi_index / 4096)
+             0: top_verilator.u_ibex_demo_system.u_dram.u_ram.gen_banked.g_bank[0].u_impl_generic.mem[fi_index % 4096][bit_sel] <=
+                  ~top_verilator.u_ibex_demo_system.u_dram.u_ram.gen_banked.g_bank[0].u_impl_generic.mem[fi_index % 4096][bit_sel];
+             1: top_verilator.u_ibex_demo_system.u_dram.u_ram.gen_banked.g_bank[1].u_impl_generic.mem[fi_index % 4096][bit_sel] <=
+                  ~top_verilator.u_ibex_demo_system.u_dram.u_ram.gen_banked.g_bank[1].u_impl_generic.mem[fi_index % 4096][bit_sel];
+             2: top_verilator.u_ibex_demo_system.u_dram.u_ram.gen_banked.g_bank[2].u_impl_generic.mem[fi_index % 4096][bit_sel] <=
+                  ~top_verilator.u_ibex_demo_system.u_dram.u_ram.gen_banked.g_bank[2].u_impl_generic.mem[fi_index % 4096][bit_sel];
+             default: ;
+           endcase
         default: ;
       endcase
     end

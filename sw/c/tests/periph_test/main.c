@@ -748,8 +748,11 @@ static void test_errcnt(void) {
 // -------------------------------------------------------------- ECC RAM ---
 
 // Only in the hardened builds (the scrubber's CTRL reads 0 in the baseline).
-// Bits are flipped in RAM with the scrubber's injection hook.
-static volatile uint32_t ecc_word[4];
+// Bits are flipped in RAM with the scrubber's injection hook. Run once for
+// each RAM: words in the instruction RAM (a section of their own) through
+// its scrubber at SCRUB_BASE, and in the data RAM (.bss) through DSCRUB_BASE.
+static volatile uint32_t ecc_iword[4] __attribute__((section(".iram_bss")));
+static volatile uint32_t ecc_dword[4];
 
 static bool wait_reg_above(uint32_t reg, uint32_t value, uint32_t cycles) {
   uint32_t start = get_mcycle();
@@ -759,61 +762,107 @@ static bool wait_reg_above(uint32_t reg, uint32_t value, uint32_t cycles) {
   return true;
 }
 
-static void test_ecc(void) {
-  if (DEV_READ(SCRUB_BASE + SCRUB_CTRL) == 0) {
-    puts("SKIP ecc (not in this build)\n");
+static void test_ecc(const char *name, uint32_t scrub, volatile uint32_t *ecc_word, int ev_ce, int ev_ue) {
+  if (DEV_READ(scrub + SCRUB_CTRL) == 0) {
+    puts("SKIP ");
+    puts(name);
+    puts(" (not in this build)\n");
     return;
   }
   int before = failures;
-  if (DEV_READ(SCRUB_BASE + SCRUB_STATUS) != 1) fail("ecc", "power-on pass not done", 0, 1);
-  DEV_WRITE(SCRUB_BASE + SCRUB_CTRL, 0);  // scrubber off while flipping bits
+  if (DEV_READ(scrub + SCRUB_STATUS) != 1) fail(name, "power-on pass not done", 0, 1);
+  DEV_WRITE(scrub + SCRUB_CTRL, 0);  // scrubber off while flipping bits
 
   // A single flipped bit is corrected on the way out and counted.
   ecc_word[1] = 0x12345678;
-  uint32_t corr0 = DEV_READ(SCRUB_BASE + SCRUB_CORRECTED);
-  uint32_t ce0 = errcnt_read(FDIR_BASE, ERRCNT_ECC_CORRECTED);
-  ecc_inject(SCRUB_BASE, (uint32_t)&ecc_word[1], 1u << 13, 0);
-  if (ecc_word[1] != 0x12345678) fail("ecc", "single flip not corrected", ecc_word[1], 0x12345678);
-  if (DEV_READ(SCRUB_BASE + SCRUB_CORRECTED) != corr0 + 1) {
-    fail("ecc", "correction not counted", DEV_READ(SCRUB_BASE + SCRUB_CORRECTED), corr0 + 1);
+  uint32_t corr0 = DEV_READ(scrub + SCRUB_CORRECTED);
+  uint32_t ce0 = errcnt_read(FDIR_BASE, ev_ce);
+  ecc_inject(scrub, (uint32_t)&ecc_word[1], 1u << 13, 0);
+  if (ecc_word[1] != 0x12345678) fail(name, "single flip not corrected", ecc_word[1], 0x12345678);
+  if (DEV_READ(scrub + SCRUB_CORRECTED) != corr0 + 1) {
+    fail(name, "correction not counted", DEV_READ(scrub + SCRUB_CORRECTED), corr0 + 1);
   }
-  if (errcnt_read(FDIR_BASE, ERRCNT_ECC_CORRECTED) <= ce0) fail("ecc", "error counter", 0, 1);
+  if (errcnt_read(FDIR_BASE, ev_ce) <= ce0) fail(name, "error counter", 0, 1);
   // A byte store onto it merges with the corrected word.
   ((volatile uint8_t *)&ecc_word[1])[0] = 0xAA;
-  if (ecc_word[1] != 0x123456AA) fail("ecc", "byte store onto a flipped word", ecc_word[1], 0x123456AA);
+  if (ecc_word[1] != 0x123456AA) fail(name, "byte store onto a flipped word", ecc_word[1], 0x123456AA);
 
   // The scrubber writes a corrected word back.
   ecc_word[2] = 0xCAFEF00D;
-  ecc_inject(SCRUB_BASE, (uint32_t)&ecc_word[2], 0, 1u << 3);  // a check bit
-  uint32_t fixed0 = DEV_READ(SCRUB_BASE + SCRUB_FIXED);
-  DEV_WRITE(SCRUB_BASE + SCRUB_INTERVAL, 0);
-  DEV_WRITE(SCRUB_BASE + SCRUB_CTRL, 1);
-  if (!wait_reg_above(SCRUB_BASE + SCRUB_FIXED, fixed0, 2000000)) fail("ecc", "scrubber did not fix the word", 0, 1);
-  if (ecc_word[2] != 0xCAFEF00D) fail("ecc", "scrubbed word", ecc_word[2], 0xCAFEF00D);
+  ecc_inject(scrub, (uint32_t)&ecc_word[2], 0, 1u << 3);  // a check bit
+  uint32_t fixed0 = DEV_READ(scrub + SCRUB_FIXED);
+  DEV_WRITE(scrub + SCRUB_INTERVAL, 0);
+  DEV_WRITE(scrub + SCRUB_CTRL, 1);
+  if (!wait_reg_above(scrub + SCRUB_FIXED, fixed0, 2000000)) fail(name, "scrubber did not fix the word", 0, 1);
+  if (ecc_word[2] != 0xCAFEF00D) fail(name, "scrubbed word", ecc_word[2], 0xCAFEF00D);
 
   // Two flips: a load gets an access fault, a full store repairs the word.
   // In configuration 3 the core also checks the bus integrity bits, so the
   // same load raises a major alert and the system watchdog resets the SoC;
   // that case is left to the fault-injection campaign.
   if (DEV_READ(FDIR_BASE + ERRCNT_CONFIG) == 3) {
-    puts("ecc: double flip not tried (bus integrity resets the SoC here)\n");
+    puts(name);
+    puts(": double flip not tried (bus integrity resets the SoC here)\n");
   } else {
     install_exception_handler(0, &bus_fault_handler);
     bus_faults = 0;
-    uint32_t ue0 = DEV_READ(SCRUB_BASE + SCRUB_UNCORR);
+    uint32_t ue0 = DEV_READ(scrub + SCRUB_UNCORR);
+    uint32_t ev0 = errcnt_read(FDIR_BASE, ev_ue);
     ecc_word[3] = 0x0F0F0F0F;
-    ecc_inject(SCRUB_BASE, (uint32_t)&ecc_word[3], 0x00010001, 0);
+    ecc_inject(scrub, (uint32_t)&ecc_word[3], 0x00010001, 0);
     (void)load_word((uint32_t)&ecc_word[3]);
-    if (bus_faults != 1 || bus_fault_cause != 5) fail("ecc", "double flip: load access fault", bus_fault_cause, 5);
+    if (bus_faults != 1 || bus_fault_cause != 5) fail(name, "double flip: load access fault", bus_fault_cause, 5);
     store_word((uint32_t)&ecc_word[3], 7);
-    if (bus_faults != 1) fail("ecc", "full store onto a double flip faulted", bus_faults, 1);
-    if (ecc_word[3] != 7) fail("ecc", "word not repaired by a full store", ecc_word[3], 7);
+    if (bus_faults != 1) fail(name, "full store onto a double flip faulted", bus_faults, 1);
+    if (ecc_word[3] != 7) fail(name, "word not repaired by a full store", ecc_word[3], 7);
     install_exception_handler(0, &simple_exc_handler);
-    if (DEV_READ(SCRUB_BASE + SCRUB_UNCORR) <= ue0) fail("ecc", "uncorrectable error not counted", 0, 1);
+    if (DEV_READ(scrub + SCRUB_UNCORR) <= ue0) fail(name, "uncorrectable error not counted", 0, 1);
+    if (errcnt_read(FDIR_BASE, ev_ue) <= ev0) fail(name, "uncorrectable error counter", 0, 1);
   }
 
-  DEV_WRITE(SCRUB_BASE + SCRUB_INTERVAL, 255);
-  if (failures == before) pass("ecc");
+  DEV_WRITE(scrub + SCRUB_INTERVAL, 255);
+  if (failures == before) pass(name);
+}
+
+// --------------------------------------------------------------- data RAM ---
+
+// The data RAM holds .data, .bss and the stack, so the rest of this test
+// already runs from it. Here: its banks are distinct (words either side of
+// each bank boundary, in the free space between .bss and the stack), and an
+// access beyond the populated 48 KiB is a load or store access fault, not an
+// alias of a lower word.
+extern char _bss_end[], _stack_len[];
+
+static void test_dram(void) {
+  int before = failures;
+  static const uint32_t edge[] = {0x23FFC, 0x24000, 0x27FFC, 0x28000};
+  uint32_t stack_bottom = DRAM_BASE + DRAM_USED - (uint32_t)_stack_len;
+  if ((uint32_t)_bss_end > edge[0] || edge[3] + 4 > stack_bottom) {
+    puts("dram: bank edges overlap .bss or the stack, edges not tried\n");
+  } else {
+    for (int i = 0; i < 4; i++) store_word(edge[i], 0xD0A00000u + i);
+    for (int i = 0; i < 4; i++) {
+      uint32_t v = load_word(edge[i]);
+      if (v != 0xD0A00000u + i) fail("dram", "bank edge word", v, 0xD0A00000u + i);
+    }
+  }
+
+  install_exception_handler(0, &bus_fault_handler);
+  bus_faults = 0;
+  uint32_t errs0 = errcnt_read(FDIR_BASE, ERRCNT_BUS_ERROR);
+  uint32_t low = load_word(DRAM_BASE);  // what an alias would hit
+  (void)load_word(DRAM_BASE + DRAM_USED);
+  if (bus_faults != 1 || bus_fault_cause != 5) fail("dram", "load beyond 48 KiB", bus_fault_cause, 5);
+  store_word(DRAM_BASE + DRAM_USED + 0x4000, ~low);  // would alias DRAM_BASE
+  if (bus_faults != 2 || bus_fault_cause != 7) fail("dram", "store beyond 48 KiB", bus_fault_cause, 7);
+  (void)load_word(DRAM_BASE + 0x1FFFC);  // top of the window
+  if (bus_faults != 3 || bus_fault_cause != 5) fail("dram", "load at the top of the window", bus_fault_cause, 5);
+  install_exception_handler(0, &simple_exc_handler);
+  if (load_word(DRAM_BASE) != low) fail("dram", "store beyond 48 KiB reached the RAM", load_word(DRAM_BASE), low);
+  if (errcnt_read(FDIR_BASE, ERRCNT_BUS_ERROR) != errs0 + 3) {
+    fail("dram", "bus errors counted", errcnt_read(FDIR_BASE, ERRCNT_BUS_ERROR), errs0 + 3);
+  }
+  if (failures == before) pass("dram");
 }
 
 // ------------------------------------------------------------------ SEM ---
@@ -969,7 +1018,9 @@ int main(void) {
     test_qspi();
     test_camera();
     test_errcnt();
-    test_ecc();
+    test_dram();
+    test_ecc("ecc", SCRUB_BASE, ecc_iword, ERRCNT_ECC_CORRECTED, ERRCNT_ECC_UNCORRECTABLE);
+    test_ecc("ecc_dram", DSCRUB_BASE, ecc_dword, ERRCNT_DRAM_CORRECTED, ERRCNT_DRAM_UNCORRECTABLE);
     test_sem();
     if (!failures) test_syswdt_start();  // does not return unless it fails
   }

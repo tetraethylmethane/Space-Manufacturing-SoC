@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Build and run the block testbenches in dv/blocks with Verilator.
-# Usage: run_block_tests.sh [timer|pwm|spi|i2c|xadc|motion|watchdog|qspi|cam|tguard|syswdt|errcnt|ramecc|reload|sem ...]   (default: all)
+# Usage: run_block_tests.sh [timer|pwm|spi|i2c|xadc|motion|watchdog|qspi|cam|tguard|syswdt|errcnt|ramecc|ramecc_banked|reload|sem ...]   (default: all)
 # Exits non-zero if any testbench fails to build or does not print PASS.
 set -uo pipefail
 repo="$(cd "$(dirname "$0")/.." && pwd)"
@@ -20,14 +20,15 @@ declare -A srcs=(
   [tguard]="$repo/rtl/system/thermal_guard.sv"
   [syswdt]="$repo/rtl/system/sys_wdt.sv"
   [errcnt]="$repo/rtl/system/err_counters.sv"
-  [ramecc]="$prim/prim_ram_2p_pkg.sv $repo/vendor/lowrisc_ip/ip/prim_generic/rtl/prim_generic_ram_2p.sv $repo/dv/blocks/prim_ram_2p.sv $prim/prim_secded_inv_39_32_enc.sv $prim/prim_secded_inv_39_32_dec.sv $repo/rtl/system/ram_ecc.sv"
+  [ramecc]="$prim/prim_ram_2p_pkg.sv $repo/vendor/lowrisc_ip/ip/prim_generic/rtl/prim_generic_ram_2p.sv $repo/dv/blocks/prim_ram_2p.sv $prim/prim_secded_inv_39_32_enc.sv $prim/prim_secded_inv_39_32_dec.sv $repo/rtl/system/ram_2p_banked.sv $repo/rtl/system/ram_ecc.sv"
+  [ramecc_banked]="$prim/prim_ram_2p_pkg.sv $repo/vendor/lowrisc_ip/ip/prim_generic/rtl/prim_generic_ram_2p.sv $repo/dv/blocks/prim_ram_2p.sv $prim/prim_secded_inv_39_32_enc.sv $prim/prim_secded_inv_39_32_dec.sv $repo/rtl/system/ram_2p_banked.sv $repo/rtl/system/ram_ecc.sv"
   [reload]="$repo/rtl/system/qspi_stream.sv $repo/dv/blocks/qspi_flash_model.sv $repo/rtl/system/img_loader.sv"
   [sem]="$repo/rtl/system/sem_if.sv"
   [spi]="$prim/prim_util_pkg.sv $prim/prim_count_pkg.sv $prim/prim_count.sv $prim/prim_fifo_sync_cnt.sv $prim/prim_fifo_sync.sv $repo/rtl/system/spi_host.sv $repo/rtl/system/spi_top.sv"
 )
 
 blocks=("$@")
-[ ${#blocks[@]} -eq 0 ] && blocks=(timer pwm spi i2c xadc motion watchdog qspi cam tguard syswdt errcnt ramecc reload sem)
+[ ${#blocks[@]} -eq 0 ] && blocks=(timer pwm spi i2c xadc motion watchdog qspi cam tguard syswdt errcnt ramecc ramecc_banked reload sem)
 
 failed=0
 for b in "${blocks[@]}"; do

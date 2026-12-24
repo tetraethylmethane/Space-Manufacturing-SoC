@@ -132,7 +132,7 @@ change log, is [bus-and-memory-map.md](bus-and-memory-map.md).
 | Base | Size | Region |
 |---|---|---|
 | `0x0000_0000` | 128 KB | Instruction RAM (BRAM) |
-| `0x0002_0000` | 128 KB | Data RAM (BRAM) |
+| `0x0002_0000` | 128 KB | Data RAM (BRAM), 48 KB used |
 | `0x0004_0000` | 128 KB | Frame buffer (BRAM), 75 KB used |
 | `0x1000_0000` | 4 KB | GPIO (LEDs, switches, buttons) |
 | `0x1000_1000` | 4 KB | UART |
@@ -149,6 +149,10 @@ change log, is [bus-and-memory-map.md](bus-and-memory-map.md).
 | `0x1001_1000` | 4 KB | **Watchdog** |
 | `0x1001_2000` | 4 KB | **Scrubber control** |
 | `0x1001_3000` | 4 KB | **SEM IP interface** |
+| `0x1001_4000` | 4 KB | **Thermal interlock** |
+| `0x1001_5000` | 4 KB | **System watchdog** |
+| `0x1001_6000` | 4 KB | **Program reload from flash** |
+| `0x1001_7000` | 4 KB | **Data RAM scrubber** |
 | `0x1A11_0000` | 64 KB | Debug module (JTAG) |
 
 Bold entries are WP2. Reserve the addresses now so the map does not move later.
@@ -296,25 +300,41 @@ The XC7S50 has 75 block RAM tiles of 36 Kbit. The datasheet's 2.7 Mbit
 Each tile therefore stores 4 KB, and 75 tiles store 300 KB. The first build
 confirms it: 128 KB of RAM took 32 tiles.
 
-| Item | Size | Tiles |
-|---|---|---|
-| Instruction memory | 128 KB | 32 |
-| Data memory | 64 KB | 16 |
-| Frame buffer, 320×240 greyscale | 75 KB | 19 |
-| Spare: FIFOs, line buffers, margin | 32 KB | 8 |
-| **Total** | **300 KB** | **75** |
+| Item | Size | Tiles, C0 | Tiles, C1–C4 |
+|---|---|---|---|
+| Instruction memory | 128 KB | 32 | 32 + 7 check bits |
+| Data memory | 48 KB | 12 | 12 + 3 check bits |
+| Frame buffer, 320×240 greyscale | 75 KB | 19 | 19 |
+| SEM controller | — | 1.5 | 1.5 |
+| Free | | 10.5 | 0.5 |
+| **Total** | | **75** | **75** |
 
-The data RAM window in the memory map stays 128 KB; only 64 KB of it is
-populated. Consequences:
+The hardened builds set the budget, because the same firmware and model have
+to run on every rung of the ladder. Their RAM ECC keeps 7 check bits per word
+in tiles of its own, which is why the data RAM is 48 KB and not the
+64 KB first planned: 64 KB would need 16 + 3.5 tiles and bring C1–C4 to 79 of
+75. The data RAM is built as three banks of 4K words
+(`rtl/system/ram_2p_banked.sv`), because Vivado builds a RAM whose depth is
+not a power of two as if it were the next one up; the frame buffer took 32
+tiles as one array and 19 as banks.
+
+The data RAM window in the memory map stays 128 KB; 48 KB of it is
+populated, and an access beyond that is an access fault. Consequences:
 
 - **No double buffering** at 320×240. Process each frame as it arrives, or drop
   to 160×120 (19 KB) if you need two buffers.
 - **Model weights stream from QSPI**, layer by layer. They are never resident.
-  Activations and stack share the 64 KB data RAM, so size the model to fit.
-- **ECC can live in the parity bits.** The tiles' built-in ECC stores its check
-  bits there in 64-bit mode, at no extra tile cost. A soft code that needs a
-  word wider than 36 bits does cost tiles, so decide in WP2 with the 8 spare
-  tiles in mind.
+  Activations, the weight buffer, firmware data and the 8 KB stack share the
+  48 KB data RAM, which leaves roughly 32–36 KB for inference, so size the
+  model to fit.
+- **No block RAM left for anything else in C1–C4.** Half a tile is free; any
+  later buffer (an accelerator's line buffers, say) has to be LUTRAM.
+- **ECC in the parity bits was considered and not used.** The tiles' built-in
+  ECC keeps its check bits in the parity bits at no tile cost, but only for
+  64-bit words in simple dual-port mode, so every 32-bit store would become a
+  read-modify-write and the scrubber, injection hook and counters would have
+  to be rebuilt; and a 64 KB data RAM still would not fit (75.5 tiles). The
+  soft Hsiao code in `ram_ecc.sv` is used for both RAMs.
 
 Measure utilisation after every peripheral. Discovering you are out of BRAM at
 month 8 is a bad way to find out.
@@ -488,7 +508,7 @@ stops. That is what the gate is for.
 
 | Risk | Why | What to do |
 |---|---|---|
-| **BRAM exhaustion** | 300 KB usable, and the plan already allocates all of it (32 KB of that is spare) | Track utilisation from Stage 3. Drop to 160×120 (frees 56 KB) if needed. |
+| **BRAM exhaustion** | 300 KB usable; with ECC the hardened builds use 74.5 of 75 tiles | Track utilisation from Stage 3. If the firmware fits in 96 KB, shrinking the instruction RAM frees about 9.5 tiles; dropping to 160×120 frees 14. |
 | **Camera capture** | Clock domain crossing plus fiddly SCCB configuration | Leave until last. Start from a known-good register dump. |
 | **Timing closure with lockstep** | Doubling core logic makes routing harder | Start at 25 MHz. Raise only when everything works. |
 | **SEM/ICAP conflict** | SEM owns the primitive exclusively | Decide early; do not plan any other ICAP use. |

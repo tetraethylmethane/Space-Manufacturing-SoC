@@ -120,7 +120,9 @@ static inline void syswdt_clear_cause(uint32_t base) { DEV_WRITE(base + SYSWDT_C
 #define ERRCNT_RELOAD 10
 #define ERRCNT_SEM_CORRECTION 11
 #define ERRCNT_SEM_UNCORRECTABLE 12
-#define ERRCNT_EVENTS 13
+#define ERRCNT_DRAM_CORRECTED 13
+#define ERRCNT_DRAM_UNCORRECTABLE 14
+#define ERRCNT_EVENTS 15
 
 static inline uint32_t errcnt_read(uint32_t base, int n) { return DEV_READ(base + ERRCNT_COUNT(n)); }
 
@@ -142,7 +144,8 @@ static inline void errcnt_clear(uint32_t base) { DEV_WRITE(base + ERRCNT_CLEAR, 
 #define SCRUB_INJ_CHECK 0x2C
 #define SCRUB_INJECT 0x30
 
-// Flip stored bits of the RAM word at addr (test only).
+// Flip stored bits of the RAM word at addr (test only). base is the RAM's
+// scrubber: SCRUB_BASE for the instruction RAM, DSCRUB_BASE for the data RAM.
 static inline void ecc_inject(uint32_t base, uint32_t addr, uint32_t data_bits, uint32_t check_bits) {
   DEV_WRITE(base + SCRUB_INJ_ADDR, (addr & 0x1FFFF) >> 2);
   DEV_WRITE(base + SCRUB_INJ_DATA, data_bits);

@@ -9,6 +9,7 @@ filesets:
     depend:
       - lowrisc:ibex:ibex_top
       - pulp:riscv:debug_module
+      - lowrisc:prim_generic:ram_2p
     files:
       - rtl/system/jtag_id_pkg.sv
       - rtl/system/soc_pkg.sv
@@ -28,6 +29,7 @@ filesets:
       - rtl/system/thermal_guard.sv
       - rtl/system/sys_wdt.sv
       - rtl/system/err_counters.sv
+      - rtl/system/ram_2p_banked.sv
       - rtl/system/ram_ecc.sv
       - rtl/system/img_loader.sv
       - rtl/system/sem_if.sv

@@ -37,7 +37,8 @@ package soc_pkg;
   localparam logic [31:0] IRAM_BASE     = 32'h0000_0000;  // boot address
   localparam logic [31:0] IRAM_SIZE     = 32'h0002_0000;  // 128 KiB
   localparam logic [31:0] DRAM_BASE     = 32'h0002_0000;
-  localparam logic [31:0] DRAM_SIZE     = 32'h0002_0000;  // 128 KiB window, 64 KiB used
+  localparam logic [31:0] DRAM_SIZE     = 32'h0002_0000;  // 128 KiB window
+  localparam logic [31:0] DRAM_USED     = 32'h0000_C000;  // 48 KiB populated
   localparam logic [31:0] FBUF_BASE     = 32'h0004_0000;
   localparam logic [31:0] FBUF_SIZE     = 32'h0002_0000;  // 128 KiB window, 75 KiB used
 
@@ -63,6 +64,7 @@ package soc_pkg;
   localparam logic [31:0] TGUARD_BASE   = 32'h1001_4000;  // thermal interlock
   localparam logic [31:0] SYSWDT_BASE   = 32'h1001_5000;  // system watchdog
   localparam logic [31:0] RELOAD_BASE   = 32'h1001_6000;  // program reload from flash
+  localparam logic [31:0] DSCRUB_BASE   = 32'h1001_7000;  // data RAM scrubber
 
   // Debug module (RISC-V debug spec; JTAG access only)
   localparam logic [31:0] DEBUG_BASE    = 32'h1A11_0000;

@@ -44,7 +44,7 @@ ELF = os.path.join(REPO, 'sw/c/build/tests/fi_workload')
 TARGETS = {'rf': 1, 'instr': 2, 'pc': 3, 'ram': 4}
 OUTCOMES = ['masked', 'corrected', 'sdc', 'alert', 'watchdog', 'trap', 'garbled', 'hang']
 IMAGE = []  # plusargs for the flash image, set in main()
-RAM_BASE = 0x0
+RAM_BASE = 0x20000  # data RAM, where .data and .bss are; target 4 flips its words
 
 
 def run_once(sim, elf, target=0, cycle=0, index=0, bit=0, max_cycles=0):
