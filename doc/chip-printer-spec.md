@@ -124,6 +124,32 @@ I²C runs at 400 kHz on one bus (section 8), shared with the camera's SCCB. The 
 clash. The BME280 cannot read 1 mbar (its range starts at 300 hPa), so chamber
 pressure needs its own gauge reading; see 7.7.
 
+### 3.1 Layer camera: resolution and windowed capture
+
+The layer inspection ([model-architecture.md](model-architecture.md)) is
+limited by how many pixels fall on each millimetre of the part. A 320×240
+image of the whole 120 × 120 mm bed gives about 2 px/mm, so a 0.4 mm
+extrusion line is about one pixel wide and stringing is below one pixel.
+The chip therefore captures a **320×240 window cut from the OV7670's full
+640×480 sensor**, placed over the current layer's bounding box (known from
+the G-code), and takes several windows in turn for a large part. The frame
+buffer holds one window, which is processed before the next is captured.
+
+What this asks of the printer (target):
+
+| Item | Value (target) |
+|---|---|
+| Resolution on the part | At least 4 px/mm everywhere on the build area: the full 640×480 sensor view frames the 120 × 120 mm bed, with its 480-pixel side across 120 mm |
+| One window | 320×240 pixels, about 80 × 60 mm of the bed |
+| View | From above, as near perpendicular to the bed as the chamber allows; fixed mount, so the window can be placed from G-code coordinates after a one-off calibration |
+| Focus | Sharp on the top layer from 0 to 100 mm above the bed (the build height), at the working aperture |
+| Lighting | The LED ring (PWM channel 15), the same for every capture; no other light reaching the part |
+| Calibration | A printed or engraved grid on the bed, imaged once after mounting, so firmware can map bed millimetres to sensor pixels |
+
+The capture block already crops. Setting the sensor's window registers
+(HSTART, HSTOP, VSTRT, VSTOP at VGA) is still to be tried on a real camera
+(item 9 below).
+
 ## 4. Commands from the host
 
 The print job arrives as a small G-code subset, one command per line, ASCII,
@@ -180,8 +206,8 @@ Example: `T,123450,215.5,90.0,60.2,41`
 
 ## 7. Open items found while drafting
 
-These were real mismatches between the parts list and the chip. All are now
-fixed in the chip or decided.
+These were real mismatches between the parts list and the chip. Items 1–8
+are fixed in the chip or decided; item 9 is open.
 
 1. **SPI is too fast for the thermocouples.** Fixed 20 Nov: SPI DIV register;
    DIV 6 gives 4.17 MHz, within the MAX6675's 4.3 MHz.
@@ -205,6 +231,11 @@ fixed in the chip or decided.
    free for a gauge with an electrical output if one is added.
 8. **I²C hang on a stuck bus.** Fixed 20 Nov: hardware TIMEOUT (25 ms by
    default); the controller releases the bus and reports it.
+9. **Camera resolution.** Open, 23 Dec: a whole-bed view at 320×240 is too
+   coarse for the inspection (section 3.1). Proposed: windowed capture from
+   the full sensor, which sets the camera's mount, lens and field of view.
+   Owner: Printer (mount, optics, checklist V1–V5), Chip (sensor windowing
+   on a real camera).
 
 
 ## 8. Pin plan
@@ -294,3 +325,4 @@ aborts; the hardware stop applies as is to Z.
 | 20 Nov 2026 | Target values chosen for mechanics, heaters and sensor limits; items 2 and 7 decided; heater watchdog added. |
 | 21 Nov 2026 | Camera pins added to the board pin file; the camera block and the QSPI weight streamer built. |
 | 21 Nov 2026 | Thermal interlock, system watchdog and error counters added to the safety envelope. Values to confirm on the machine listed in [printer-checklist.md](printer-checklist.md). |
+| 23 Dec 2026 | Section 3.1: camera resolution and windowed capture, with target values for the camera's mount, view, focus and lighting; open item 9. |

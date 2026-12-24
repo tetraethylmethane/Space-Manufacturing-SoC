@@ -325,10 +325,13 @@ populated, and an access beyond that is an access fault. Consequences:
 
 - **No double buffering** at 320×240. Process each frame as it arrives, or drop
   to 160×120 (19 KB) if you need two buffers.
-- **Model weights stream from QSPI**, layer by layer. They are never resident.
-  Activations, the weight buffer, firmware data and the 8 KB stack share the
-  48 KB data RAM, which leaves roughly 32–36 KB for inference, so size the
-  model to fit.
+- **Model weights are constants in the instruction RAM.** The inspection
+  networks ([model-architecture.md](model-architecture.md)) need about 13 KB
+  of int8 weights, so they are compiled into the program image, where the
+  RAM's ECC, scrubber and reload from flash protect them. Streaming from QSPI
+  stays available for a larger model. Activations, firmware data and the 8 KB
+  stack share the 48 KB data RAM, which leaves roughly 32–36 KB for
+  inference.
 - **No block RAM left for anything else in C1–C4.** Half a tile is free; any
   later buffer (an accelerator's line buffers, say) has to be LUTRAM.
 - **ECC in the parity bits was considered and not used.** The tiles' built-in
