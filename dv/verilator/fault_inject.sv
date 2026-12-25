@@ -4,9 +4,11 @@
 // Plusargs:
 //   +fi_target=N  0 none (golden run), 1 register file, 2 decoded instruction
 //                 register (ID stage), 3 PC of the ID stage, 4 data RAM word
-//                 (where the workload's arrays are; three banks of 4K words)
+//                 (where the workload's arrays are; three banks of 4K words),
+//                 5 instruction RAM word (code and constants, such as the
+//                 inspection networks' weights)
 //   +fi_cycle=C   clock cycle after reset at which to flip the bit
-//   +fi_index=I   register number (1-31) or data RAM word index
+//   +fi_index=I   register number (1-31), or data or instruction RAM word index
 //   +fi_bit=B     bit to flip (0-31)
 //
 // The flip lands on the falling clock edge, between two rising edges, as a
@@ -71,6 +73,8 @@ module fault_inject #(
                   ~top_verilator.u_ibex_demo_system.u_dram.u_ram.gen_banked.g_bank[2].u_impl_generic.mem[fi_index % 4096][bit_sel];
              default: ;
            endcase
+        5: top_verilator.u_ibex_demo_system.u_ram.u_ram.gen_generic.u_impl_generic.mem[fi_index][bit_sel] <=
+             ~top_verilator.u_ibex_demo_system.u_ram.u_ram.gen_generic.u_impl_generic.mem[fi_index][bit_sel];
         default: ;
       endcase
     end

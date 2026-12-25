@@ -58,6 +58,10 @@ module top_verilator #(
   logic [7:0] cam_d;
   int         cam_frame;
   logic       unused_cam;
+
+  logic [7:0]  sem_status, sem_txdata, sem_rxdata;
+  logic        sem_strobe, sem_txwrite, sem_txfull, sem_rxread, sem_rxempty;
+  logic [39:0] sem_address;
   assign unused_cam = ^cam_frame;
 
   ov7670_model u_cam (
@@ -139,16 +143,30 @@ module top_verilator #(
     .cam_href_i      (cam_href),
     .cam_vsync_i     (cam_vsync),
     .cam_d_i         (cam_d),
-    // No SEM controller in simulation.
-    .sem_status_i         ('0),
-    .sem_inject_strobe_o  (),
-    .sem_inject_address_o (),
-    .sem_monitor_txdata_i ('0),
-    .sem_monitor_txwrite_i(1'b0),
-    .sem_monitor_txfull_o (),
-    .sem_monitor_rxdata_o (),
-    .sem_monitor_rxread_i (1'b0),
-    .sem_monitor_rxempty_o()
+    // A behavioural SEM controller, off unless +sem_model=1 (sem_model.sv).
+    .sem_status_i         (sem_status),
+    .sem_inject_strobe_o  (sem_strobe),
+    .sem_inject_address_o (sem_address),
+    .sem_monitor_txdata_i (sem_txdata),
+    .sem_monitor_txwrite_i(sem_txwrite),
+    .sem_monitor_txfull_o (sem_txfull),
+    .sem_monitor_rxdata_o (sem_rxdata),
+    .sem_monitor_rxread_i (sem_rxread),
+    .sem_monitor_rxempty_o(sem_rxempty)
+  );
+
+  sem_model u_sem_model (
+    .clk_i,
+    .rst_ni,
+    .status_o        (sem_status),
+    .inject_strobe_i (sem_strobe),
+    .inject_address_i(sem_address),
+    .txdata_o        (sem_txdata),
+    .txwrite_o       (sem_txwrite),
+    .txfull_i        (sem_txfull),
+    .rxdata_i        (sem_rxdata),
+    .rxread_o        (sem_rxread),
+    .rxempty_i       (sem_rxempty)
   );
 
   // Virtual UART

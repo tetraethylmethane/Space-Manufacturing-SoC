@@ -5,8 +5,9 @@
 
 #include "dev_access.h"
 
-// SEM controller interface (rtl/system/sem_if.sv). Board only; in simulation
-// every status bit reads 0.
+// SEM controller interface (rtl/system/sem_if.sv). On the board it talks to
+// the SEM IP; in simulation every status bit reads 0 unless the behavioural
+// model is on (dv/verilator/sem_model.sv, +sem_model=1).
 #define SEM_STATUS 0x00
 #define SEM_CORRECTIONS 0x04
 #define SEM_UNCORR 0x08

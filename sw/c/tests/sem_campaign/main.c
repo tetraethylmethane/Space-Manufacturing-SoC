@@ -9,7 +9,8 @@
 //
 // Prints one line per injection and a summary:
 //   SEM n <lfa> <word> <bit> corrected <clocks> | uncorrectable | none | app
-// Run it over the UART at 115,200 baud. Not run in simulation (no SEM there).
+// Run it over the UART at 115,200 baud. In simulation it runs against a
+// behavioural SEM model (dv/verilator/sem_model.sv, +sem_model=1).
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -65,9 +66,17 @@ static uint32_t read_report(uint32_t clocks) {
   return mf;
 }
 
-static uint32_t app_check(void) {
+// The check computation, in steps of 100 iterations. Between steps the
+// SEM counters are polled, so the controller's report is timed to within one
+// step even while the computation runs.
+static uint32_t app_check(uint32_t c0, uint32_t u0, uint32_t t0, uint32_t *dt) {
   uint32_t x = 1;
-  for (int i = 0; i < 1000; i++) x = x * 1103515245u + 12345u;
+  for (int k = 0; k < 10; k++) {
+    for (int i = 0; i < 100; i++) x = x * 1103515245u + 12345u;
+    if (dt && !*dt && (DEV_READ(SEM_BASE + SEM_CORRECTIONS) != c0 ||
+                       DEV_READ(SEM_BASE + SEM_UNCORR) != u0))
+      *dt = get_mcycle() - t0;
+  }
   return x;
 }
 
@@ -107,7 +116,7 @@ int main(void) {
   sem_command(SEM_BASE, SEM_CMD_ENTER_OBSERVATION);
   wait_status(SEM_ST_OBSERVATION, SEM_ST_OBSERVATION, SYSCLK_FREQ);
 
-  uint32_t golden = app_check();
+  uint32_t golden = app_check(0, 0, 0, 0);
   uint32_t n_corr = 0, n_unc = 0, n_none = 0, n_app = 0;
   for (int k = 0; k < INJECTIONS; k++) {
     uint32_t lfa = rnd() % (mf + 1), word = rnd() % 101, bit = rnd() % 32;
@@ -122,11 +131,12 @@ int main(void) {
     wait_status(SEM_ST_INJECTION, 0, SYSCLK_FREQ / 10);
     uint32_t t0 = get_mcycle();
     sem_command(SEM_BASE, SEM_CMD_ENTER_OBSERVATION);
-    bool app_bad = app_check() != golden;
+    // Clocks from Enter Observation until the controller reported.
     uint32_t dt = 0;
-    while (DEV_READ(SEM_BASE + SEM_CORRECTIONS) == c0 && DEV_READ(SEM_BASE + SEM_UNCORR) == u0) {
-      dt = get_mcycle() - t0;
-      if (dt > WAIT_CLOCKS) break;
+    bool app_bad = app_check(c0, u0, t0, &dt) != golden;
+    while (!dt && get_mcycle() - t0 <= WAIT_CLOCKS) {
+      if (DEV_READ(SEM_BASE + SEM_CORRECTIONS) != c0 || DEV_READ(SEM_BASE + SEM_UNCORR) != u0)
+        dt = get_mcycle() - t0;
     }
     puts("SEM ");
     putdec(k);
