@@ -393,10 +393,13 @@ metric, so you want it instrumented before you need it.
 
 **You almost certainly do not need a hardware accelerator.**
 
-Layer-cadence inspection runs once every 30–60 seconds, not at 30 fps. A small
-int8 CNN is a few million MACs. At roughly 5 cycles per MAC in software on a
-50 MHz core, that is around **one second per inference** — against a 30-second
-budget.
+Layer-cadence inspection runs once every 30–60 seconds, not at 30 fps. The
+inspection model (`doc/model-architecture.md`) is 13.7 M MACs for a full
+320×240 window. Measured in C on the core, it takes 13.7 cycles per MAC:
+**4.7 s per window at 40 MHz**, against a budget of 3 s per layer, so the
+firmware runs at most 11 of the 20 patches per layer (9 in C4 at 35 MHz) and
+covers a full window over two layers. That meets the budget in software
+alone.
 
 So: write it in C, measure it, and build a DSP48 accelerator **only if
 measurement says you must**. This removes the single hardest custom block from

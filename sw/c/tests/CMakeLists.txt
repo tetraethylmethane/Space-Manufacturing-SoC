@@ -26,3 +26,16 @@ target_link_libraries(reload_test common_simout)
 # Configuration-memory fault campaign with the SEM controller (board only).
 add_executable(sem_campaign sem_campaign/main.c)
 target_link_libraries(sem_campaign common)
+
+# Run time of the inspection networks, checked against the integer
+# reference (util/run_inspect_bench.sh).
+add_executable(inspect_bench inspect_bench/main.c)
+target_link_libraries(inspect_bench common_simout inspect)
+
+# Fault-injection workloads for the inspection networks (RQ2): hooks off and
+# all hooks on.
+add_executable(fi_inspect fi_inspect/main.c)
+target_link_libraries(fi_inspect common_simout inspect)
+add_executable(fi_inspect_hooks fi_inspect/main.c)
+target_link_libraries(fi_inspect_hooks common_simout inspect)
+target_compile_definitions(fi_inspect_hooks PRIVATE FI_HOOKS)

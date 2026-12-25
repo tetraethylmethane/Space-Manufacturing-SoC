@@ -1,10 +1,11 @@
 # Layer-inspection model
 
-**Status:** draft architecture, 23 Dec 2026. Owner: Lead and Firmware.
-Reviewers: Chip, Printer. Nothing here is trained or measured yet: sizes and
-operation counts are computed from the layer shapes
-(`util/net_budget.py`), and every run time is an estimate until the kernels
-run on the core. Change this file through a pull request.
+**Status:** draft architecture, 23 Dec 2026; kernels and run time measured
+25 Dec 2026. Owner: Lead and Firmware. Reviewers: Chip, Printer. Nothing is
+trained yet: the networks run with random weights of the final shapes. Sizes
+and operation counts are computed from the layer shapes
+(`util/net_budget.py`); run times are measured in simulation (section 9).
+Change this file through a pull request.
 
 The model inspects each printed layer once, at the layer change, and says
 whether it shows a defect. Its verdict is one of two that the FDIR layer
@@ -21,6 +22,7 @@ and run whatever the model does.
 | 23 Dec 2026 | Weights are constants in the instruction RAM, not streamed from flash. | They are about 13 KB. In the instruction RAM they are covered by its ECC, scrubber and reload from flash; streamed from flash they would be unprotected between reads. The QSPI streamer stays for a larger model. |
 | 23 Dec 2026 | The thermal camera is not a network input in this version. | Warping and cooling faults are covered by the classical check and the FDIR thermal residuals. It becomes an input of the global network only if warping accuracy falls short. |
 | 23 Dec 2026 | Budget: at most 3 s per layer at 40 MHz, capture and classical check included. | A layer takes 30–60 s and the printer waits for the verdict with the nozzle parked. 40 MHz is the clock of the hardened builds. |
+| 25 Dec 2026 | At most 11 patches per layer at 40 MHz (9 in C4 at 35 MHz), chosen by `inspect_select()`. | Measured at 13.7 cycles per MAC, a full window of 20 patches takes 4.7 s. The cap meets the budget in software, with no hardware change, and covers a full window in two layers (three in C4). |
 
 ## 2. Constraints
 
@@ -66,11 +68,14 @@ shape of the whole part.
 
 ### 4.1 Patch network: good, stringing, over-extrusion, under-extrusion
 
-Runs on 64×64 patches at full resolution, read straight from the frame
-buffer, so the input is never copied. Patches tile the capture window without
+Runs on 64×64 patches at full resolution, read from the frame buffer and
+normalized (section 6) into the smaller activation buffer as the first step. Patches tile the capture window without
 overlap (stride 64): 5 × 4 = 20 patches for a full 320×240 window, the last
 row placed at the bottom edge. Only patches that the layer's G-code covers
-are run, so a small or sparse layer costs less. An overlapping tiling (stride
+are run, so a small or sparse layer costs less, and at most 11 per layer (9
+in C4; section 9). When more are covered, `inspect_select()` runs first the
+patches that flagged a defect on the previous layer, then the others in
+turn, so a full window is covered every two layers (three in C4). An overlapping tiling (stride
 48) would need 35 patches, about 23.7 M MACs, which does not fit the budget.
 
 | Layer | Output | MACs | Parameters |
@@ -149,6 +154,18 @@ from flash restores and checks.
 - A host reference in Python computes every layer in the same integers. The
   C kernels must match it bit for bit, since fault injection compares runs
   against a golden output and the FDIR re-runs an inference and compares.
+- Implemented: the reference is `util/inspect_ref.py`, the kernels are
+  `sw/c/inspect/`. `inspect_ref.py gen` writes the model and golden headers
+  (`inspect_model.h`, `inspect_golden.h`); `inspect_ref.py check` compiles
+  the kernels on the host and compares every layer's output and the verdict
+  with the reference over random models, frames, patch masks and hook flags.
+  CI runs the check and fails if the committed headers differ from the
+  generated ones.
+- Layouts: activations HWC; convolution weights `[cout][3][3][cin]`,
+  depthwise `[3][3][c]`, pointwise `[cout][cin]`. Padding as TensorFlow
+  `SAME`. Requantization `acc·m / 2^(31+shift)` per output channel; global
+  average pool rounds to nearest; the fully connected layer gives int32
+  logits.
 
 ## 7. Classical check
 
@@ -173,21 +190,73 @@ so each can be measured.
 | Weight CRC | CRC of each layer's weights before use | About 12 KB read per inference |
 | Re-run | On disagreement with the classical check, inference is run again (FDIR order) | A second inference |
 
+The first three are implemented in `sw/c/inspect/` and selected per call by
+`INSPECT_F_RANGE`, `INSPECT_F_CSUM` and `INSPECT_F_CRC`. With all three on,
+a patch costs 16.5 % more cycles (section 9). The checksum covers the
+pointwise layers, which hold most of the MACs.
+
+Software fault injection (`util/inspect_fi.py`, 1,000 single bit flips per
+kind, one full window, random weights) gives:
+
+| Fault | Hooks off: masked / logits changed / verdict wrong | Hooks on: detected / verdict wrong |
+|---|---|---|
+| Weight, bias, multiplier or shift bit (persistent) | 251 / 721 / 28 | 1,000 / 0 |
+| Activation byte after requantization | 239 / 761 / 0 | 0 / 0 |
+| Accumulator (int32) | 569 / 431 / 0 | 695 / 0 |
+
+- The weight CRC catches every weight fault. Most of the 28 wrong verdicts
+  were bias and shift bits.
+- No hook sees a stored activation that is flipped: it stays in range, and
+  the checksum is computed from the input as the layer reads it. Activations
+  live in the data RAM, so in C1–C4 its ECC covers them; in C0 nothing does.
+- Wrong-verdict counts are not representative yet: with random weights the
+  global network decides most verdicts. They are repeated with the trained
+  model. The same workload is used in the RTL campaigns
+  (`sw/c/tests/fi_inspect`, one patch and the global network, built with and
+  without the hooks).
+
 ## 9. Run time
 
-Estimated at 5–8 cycles per MAC (not measured):
+Measured on C0 in Verilator (`sw/c/tests/inspect_bench`,
+`util/run_inspect_bench.sh`), `-O2`, weights and code in the instruction
+RAM. The kernels work on 32-bit words: four channels at a time in the
+depthwise layers, four outputs by four inputs per load in the pointwise
+layers.
 
-| Patches per layer | MACs | 40 MHz, 5 cycles | 40 MHz, 8 cycles |
-|---|---|---|---|
-| 9 | 6.3 M | 0.8 s | 1.3 s |
-| 16 | 11.0 M | 1.4 s | 2.2 s |
-| 20 (a full window) | 13.7 M | 1.7 s | 2.7 s |
+| Run | C0 cycles | C0 cycles per MAC | C1 cycles | C1 cycles per MAC |
+|---|---|---|---|---|
+| One patch | 9.15 M | 13.6 | 9.16 M | 13.7 |
+| One patch, all hooks on | 10.66 M | 15.9 | 10.67 M | 15.9 |
+| Global network | 4.38 M | 17.8 | 4.46 M | 18.1 |
+| Full window (20 patches and the global network) | 187.5 M | 13.7 | 187.7 M | 13.7 |
 
-A full window fits the 3 s budget at the faster estimate. At the slower one,
-only about 0.3 s is left for the capture and the classical check, so the
-patch cap per layer (at most 20) is set once the kernels are measured (open
-item 2). The kernels are written in C
-first; a DSP accelerator is considered only if measurement misses the budget.
+The data RAM's ECC in C1 costs 0.1 % on a patch and 1.8 % on the global
+network. Under ECC every byte store is a read-modify-write that can stall
+the next access; the global network stores more bytes per MAC. With 11
+patches a layer takes 105.2 M cycles in C1, 2.63 s at 40 MHz.
+
+The earlier estimate of 5–8 cycles per MAC was optimistic. About 5
+instructions go to each MAC (loads, unpacking bytes, multiply, add), and the
+`RV32MFast` multiplier takes 3–4 cycles.
+
+| Patches per layer | 40 MHz | 35 MHz (C4) |
+|---|---|---|
+| 9 | 2.17 s | 2.48 s |
+| 11 | 2.63 s | 3.00 s |
+| 20 (a full window) | 4.69 s | 5.36 s |
+
+With about 0.3 s kept for the capture and the classical check, the 3 s budget
+allows 11 patches per layer at 40 MHz and 9 in C4, with the hooks off; with
+them on, 9 and 8. A full window misses the budget by about 1.7 s at 40 MHz,
+so the patches are capped (decision of 25 Dec 2026): 11 per layer at 40 MHz
+and 9 in C4 (`INSPECT_MAX_PATCHES`, set from the build's clock). A firmware
+build that runs the hooks on every layer lowers the cap to 9 and 8.
+
+The longest single layer (the second patch layer, 131,072 MACs in the
+pointwise part) takes about 45 ms at 40 MHz and 51 ms at 35 MHz at the
+average cost per MAC. `inspect_run` calls `inspect_yield()` after every
+layer, where the firmware kicks the watchdog, so the chunks stay near the
+50 ms limit; in C4 that layer is to be split in two.
 
 ## 10. Training
 
@@ -206,16 +275,14 @@ first; a DSP accelerator is considered only if measurement misses the budget.
 1. Windowed capture: try the OV7670 window registers, and agree the camera's
    mount and field of view with the Printer team (target about 4 px/mm).
    Owner: Chip, Printer.
-2. Measure cycles per MAC of the C kernels on the core, in C3 at 40 MHz and
-   C4 at 35 MHz, and fix the patch count. Owner: Firmware.
-3. Write the host reference and the C kernels, and check them bit for bit.
-   Owner: Firmware.
+2. Done 25 Dec 2026: run time measured at 13.7 cycles per MAC; the patches
+   are capped at 11 per layer (9 in C4). C1 measured the same within 0.1 %
+   per patch. Still to measure: C4, to confirm its cap. Kernel work on the
+   pointwise loop would raise the cap; the single-cycle multiplier and an
+   accelerator are not pursued for now. Owner: Firmware.
+3. Done 25 Dec 2026: host reference and C kernels, bit-exact, checked in CI.
 4. Collect and label the first images. Owner: Printer, Lead.
-5. Fault-injection workload: a full inference is tens of millions of cycles,
-   long for Verilator campaigns of 300 runs per target. Decide between a
-   reduced workload (one patch) and injection per layer. Owner: Lead.
-6. Patch count in C4 at 35 MHz. With 20 patches a layer takes 1.95 s at
-   5 cycles per MAC and 3.12 s at 8, over the 3 s budget. The limit is about
-   7.7 cycles per MAC. If item 2 measures more than that, either cap C4 at
-   19 patches (2.97 s at 8 cycles) or allow C4 about 3.2 s per layer.
-   Decide after item 2. Owner: Lead, Firmware.
+5. Done 25 Dec 2026: the RTL fault-injection workload is one patch and the
+   global network (`sw/c/tests/fi_inspect`, about 13.5 M cycles); the full
+   window is covered by the software injector (`util/inspect_fi.py`).
+6. Done 25 Dec 2026: 9 patches per layer in C4 (item 2).
