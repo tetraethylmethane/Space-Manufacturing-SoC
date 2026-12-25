@@ -264,10 +264,12 @@ Every configuration passes `periph_test` and `reload_test` in simulation. In
 fault injection, silent corruption falls from 303 of 1,200 faults (C0) to
 84 (C1 and C2) and none (C3, C4), and every detected fault is recovered by
 the reset and reload. No hardened configuration meets 50 MHz,
-because the ECC logic sits in the memory paths; they run at 40 MHz, where the
-C3 board build has +0.08 ns of slack and C4 none to spare (0.00 ns), both
-with Vivado's timing-driven implementation strategy. C3 costs 50 % more LUTs
-than C0, C4 102 %. Details and limits: `results/README.md`.
+because the ECC logic sits in the memory paths. With the 48 KB data RAM
+(24 Dec 2026), C1 and C3 run at 40 MHz (board builds +1.11 ns and +0.56 ns of
+slack) and C4 at 35 MHz (+0.46 ns; it misses 40 MHz by 0.43 ns), all with
+Vivado's timing-driven implementation strategy; C0 meets 50 MHz with
++0.06 ns. C3 costs 59 % more LUTs than C0, C4 108 %. Details and limits:
+`results/README.md`.
 
 **Status (23 Nov 2026):** firmware resets the SoC on an unexpected exception
 (the system watchdog's new RESET register), and the triplicated core is
@@ -323,10 +325,13 @@ populated, and an access beyond that is an access fault. Consequences:
 
 - **No double buffering** at 320×240. Process each frame as it arrives, or drop
   to 160×120 (19 KB) if you need two buffers.
-- **Model weights stream from QSPI**, layer by layer. They are never resident.
-  Activations, the weight buffer, firmware data and the 8 KB stack share the
-  48 KB data RAM, which leaves roughly 32–36 KB for inference, so size the
-  model to fit.
+- **Model weights are constants in the instruction RAM.** The inspection
+  networks ([model-architecture.md](model-architecture.md)) need about 13 KB
+  of int8 weights, so they are compiled into the program image, where the
+  RAM's ECC, scrubber and reload from flash protect them. Streaming from QSPI
+  stays available for a larger model. Activations, firmware data and the 8 KB
+  stack share the 48 KB data RAM, which leaves roughly 32–36 KB for
+  inference.
 - **No block RAM left for anything else in C1–C4.** Half a tile is free; any
   later buffer (an accelerator's line buffers, say) has to be LUTRAM.
 - **ECC in the parity bits was considered and not used.** The tiles' built-in
@@ -388,10 +393,13 @@ metric, so you want it instrumented before you need it.
 
 **You almost certainly do not need a hardware accelerator.**
 
-Layer-cadence inspection runs once every 30–60 seconds, not at 30 fps. A small
-int8 CNN is a few million MACs. At roughly 5 cycles per MAC in software on a
-50 MHz core, that is around **one second per inference** — against a 30-second
-budget.
+Layer-cadence inspection runs once every 30–60 seconds, not at 30 fps. The
+inspection model (`doc/model-architecture.md`) is 13.7 M MACs for a full
+320×240 window. Measured in C on the core, it takes 13.7 cycles per MAC:
+**4.7 s per window at 40 MHz**, against a budget of 3 s per layer, so the
+firmware runs at most 11 of the 20 patches per layer (9 in C4 at 35 MHz) and
+covers a full window over two layers. That meets the budget in software
+alone.
 
 So: write it in C, measure it, and build a DSP48 accelerator **only if
 measurement says you must**. This removes the single hardest custom block from
@@ -474,7 +482,9 @@ integrity bits, which the ECC RAM supplies from its stored check bits. C4 is
 three cores, each as in C2, whose outputs are voted bit by bit; a core that
 disagrees is outvoted and counted, and the three are back in step after the
 next reset. Hardened builds run at 40 MHz (`--SysClkMHz=40`, with
-firmware built for `-DSYSCLK_FREQ=40000000`); none meets 50 MHz. Results:
+firmware built for `-DSYSCLK_FREQ=40000000`); none meets 50 MHz. Since the
+48 KB data RAM (24 Dec 2026) C4 misses 40 MHz and runs at 35 MHz
+(`--SysClkMHz=35`, `-DSYSCLK_FREQ=35000000`). Results:
 `results/README.md`.
 
 Record for each: LUT / FF / BRAM / DSP utilisation, Fmax, power

@@ -1,5 +1,6 @@
 build/
 build40/
+build35/
 .venv/
 __pycache__/
 target/

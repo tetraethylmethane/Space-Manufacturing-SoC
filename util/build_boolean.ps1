@@ -1,7 +1,7 @@
 # Build the Boolean Board bitstream with Windows Vivado from the project FuseSoC generated in WSL.
 # Run util/setup_synth_boolean.sh (WSL) first. Program afterwards with: build_boolean.ps1 -Program
 # -Dir programs another build instead, e.g. a board build made with util/board_build.tcl:
-#   build_boolean.ps1 -Program -Dir build_board_sem
+#   build_boolean.ps1 -Program -Dir build_dram_board_sem
 param([switch]$Program, [string]$Dir = 'build\lowrisc_ibex_demo_system_0')
 $ErrorActionPreference = 'Stop'
 $vivado = 'C:\Xilinx\2025.1\Vivado\bin\vivado.bat'

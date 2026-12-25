@@ -129,10 +129,15 @@ switches there.
 
 | Folder | Build | Program |
 |---|---|---|
-| `build_board` | C0, 50 MHz | `periph_test` |
-| `build_board_sem` | C0, 50 MHz | `sem_campaign` |
-| `build_board_c3_40` | C3, 40 MHz | `periph_test` built for 40 MHz |
-| `build_board_c4_40` | C4, 40 MHz (Vivado options `nobrampwr perf`) | `periph_test` built for 40 MHz |
+| `build_dram_board_c0_50` | C0, 50 MHz | `periph_test` |
+| `build_dram_board_c1_40` | C1, 40 MHz | `periph_test` built for 40 MHz |
+| `build_dram_board_c2_40` | C2, 40 MHz | `periph_test` built for 40 MHz |
+| `build_dram_board_c3_40` | C3, 40 MHz | `periph_test` built for 40 MHz |
+| `build_dram_board_c4_35` | C4, 35 MHz (Vivado options `nobrampwr perf`) | `periph_test` built for 35 MHz |
+| `build_dram_board_sem` | C0, 50 MHz | `sem_campaign` |
+
+All use Vivado's `perf` option and meet timing (24 Dec 2026; figures in
+`results/README.md`).
 
 The hardened builds print the same as above except `PASS ecc` in place of
 `SKIP ecc`; the UART is still 115,200 baud.
@@ -144,7 +149,7 @@ The hardened builds print the same as above except `PASS ecc` in place of
 configuration memory through it:
 
 ```powershell
-.\util\build_boolean.ps1 -Program -Dir build_board_sem
+.\util\build_boolean.ps1 -Program -Dir build_dram_board_sem
 ```
 
 Open the UART and press reset. Expected:
@@ -163,6 +168,18 @@ frames the controller does not scan; `uncorrectable` should be rare. An
 injection that hits the processor or the SEM controller itself can stop the
 program; note the last line printed. Send the whole log: it is the
 board-side half of the fault-injection results.
+
+The campaign also runs in simulation, against a behavioural model of the
+controller (`dv/verilator/sem_model.sv`, in the `sim_fi` target, switched on
+with `+sem_model=1`). The model initialises, sends heartbeats in
+observation, answers the status command, and corrects each injected bit a
+fixed 3,000 clocks later. It checks the firmware's command sequence and
+parsing, not the controller: on the board the latencies and the
+uncorrectable cases come from the real IP.
+
+```bash
+Vtop_verilator --meminit=ram,sw/c/build/tests/sem_campaign +sem_model=1 --term-after-cycles=120000000
+```
 
 ## Hardening configurations
 
@@ -191,7 +208,9 @@ watchdog reset the SoC, and checks that the loader put it back. It ends with
 the core runs `sw/c/tests/fi_workload`, and sorts each run by what happened:
 masked, corrected, silent data corruption, alert, watchdog reset, trap,
 corrupted report, or hang. Targets are the register file, the ID-stage
-instruction register and PC, and the workload's data in RAM. The bit flips on
+instruction register and PC, the workload's data in the data RAM
+(`--ram-symbols`), and words of the instruction RAM (`iram`,
+`--iram-symbols`). The bit flips on
 the falling clock edge, between two loads of the target, so the flop keeps
 the wrong value until it next loads. The program's image goes in the
 simulated flash (`--no-image` leaves it out), so a fault reset reloads it.
@@ -208,6 +227,37 @@ the limit is in cycles so the outcome does not depend on how busy the
 machine is. `--recheck` reruns only the rows of an existing CSV that ended
 detected but unrecovered, or hung. The same seed gives the same faults, so
 two configurations can be compared fault by fault. Results and their limits are in `results/README.md`.
+
+For the inspection model the workload is `fi_inspect` (one patch and the
+global network), or `fi_inspect_hooks` with the range check, checksum and
+weight CRC on. Their golden run prints the verdict, which adds two
+outcomes: `benign` (the result changed, the verdict did not) and `detected`
+(a hook caught the fault and the program recovered). Point the targets at
+the model's buffers and weights:
+
+```bash
+python3 util/fault_campaign.py --sim $SIM --elf sw/c/build/tests/fi_inspect_hooks \
+  --label C0-hooks --targets ram,iram,rf --ram-symbols 'buf_p|buf_q|res' \
+  --iram-symbols '(pn|gn)[0-9]+_(w|b|m|sh)|(pn|gn)_fc_(w|b)' --runs 100 \
+  --out results/fault_injection/fi_inspect_C0_hooks.csv
+```
+
+## Inspection model
+
+- `python3 util/inspect_ref.py check --seeds 4` compiles `sw/c/inspect/`
+  on the host and checks it bit for bit against the Python reference: every
+  layer, the logits and the verdict, over random models, frames, patch masks
+  and hook flags. It ends with `ALL PASS`. CI runs it, and also regenerates
+  the model headers (`inspect_ref.py gen --seed 1`) and fails if they differ
+  from the committed ones.
+- `util/run_inspect_bench.sh [simulator]` runs `inspect_bench` in Verilator:
+  the global network, one patch, and one patch with the hooks, each checked
+  against the golden logits, with cycles and cycles per MAC. It ends with
+  `INSPECT: PASS`. It takes about 9 minutes.
+- `python3 util/inspect_fi.py --runs 1000` flips bits in weights,
+  activations and accumulators of the Python reference over a full window,
+  with the hooks off and on, and writes
+  `results/fault_injection/fi_inspect_sw.csv`.
 
 ## Compliance
 

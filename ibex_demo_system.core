@@ -92,6 +92,7 @@ filesets:
       - dv/blocks/qspi_flash_model.sv: { file_type: systemVerilogSource }
       - dv/blocks/ov7670_model.sv: { file_type: systemVerilogSource }
       - dv/verilator/fault_inject.sv: { file_type: systemVerilogSource }
+      - dv/verilator/sem_model.sv: { file_type: systemVerilogSource }
       - dv/verilator/top_verilator.sv: { file_type: systemVerilogSource }
       - dv/verilator/ibex_demo_system.cc: { file_type: cppSource }
       - dv/verilator/ibex_demo_system.h:  { file_type: cppSource, is_include_file: true}

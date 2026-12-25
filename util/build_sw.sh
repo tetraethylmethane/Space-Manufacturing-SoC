@@ -2,7 +2,7 @@
 # Build the C firmware and produce RAM images (.vmem, baked into the bitstream) for
 # hello_world (sw/c/build/demo/hello_world/demo.vmem) and the peripheral test
 # (sw/c/build/tests/periph_test.vmem), and a 40 MHz set for the hardened
-# builds. Also builds periph_test_sim for Verilator.
+# builds and a 35 MHz set for C4. Also builds periph_test_sim for Verilator.
 set -euo pipefail
 export PATH="$HOME/tools/rv32/bin:$HOME/.local/bin:$PATH"
 cd "$(dirname "$0")/.."
@@ -20,6 +20,16 @@ done
 cmake -S sw/c -B sw/c/build40 -DCMAKE_BUILD_TYPE=Release -DSYSCLK_FREQ=40000000 >/dev/null
 cmake --build sw/c/build40 --target periph_test sem_campaign -j"$(nproc)"
 for elf in sw/c/build40/tests/periph_test sw/c/build40/tests/sem_campaign; do
+  riscv32-unknown-elf-objcopy -O binary "$elf" "$elf.bin"
+  python3 util/bin2vmem.py "$elf.bin" "$elf.vmem"
+  echo "vmem: $elf.vmem ($(wc -l < "$elf.vmem") lines)"
+done
+
+# The triplicated core (C4) does not meet 40 MHz and runs at 35 MHz
+# (sw/c/build35/tests/periph_test.vmem, sem_campaign.vmem).
+cmake -S sw/c -B sw/c/build35 -DCMAKE_BUILD_TYPE=Release -DSYSCLK_FREQ=35000000 >/dev/null
+cmake --build sw/c/build35 --target periph_test sem_campaign -j"$(nproc)"
+for elf in sw/c/build35/tests/periph_test sw/c/build35/tests/sem_campaign; do
   riscv32-unknown-elf-objcopy -O binary "$elf" "$elf.bin"
   python3 util/bin2vmem.py "$elf.bin" "$elf.vmem"
   echo "vmem: $elf.vmem ($(wc -l < "$elf.vmem") lines)"

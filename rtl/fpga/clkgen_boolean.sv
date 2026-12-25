@@ -3,9 +3,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 module clkgen_boolean #(
-  // System clock from the 100 MHz input: VCO 1,200 MHz divided by
-  // 1200 / SysClkMHz. 50 for the normal builds, 40 for the hardened core,
-  // which does not meet 50 MHz.
+  // System clock from the 100 MHz input. The VCO runs at 1,200 MHz when that
+  // divides evenly (50 for the normal builds, 40 for the hardened cores),
+  // otherwise at 1,400 MHz (35 for the triplicated core, which does not
+  // meet 40 MHz). Both are inside the PLL's 800-1,600 MHz range.
   parameter int unsigned SysClkMHz = 50
 ) (
     input IO_CLK,
@@ -13,6 +14,12 @@ module clkgen_boolean #(
     output clk_sys,
     output rst_sys_n
 );
+  localparam int unsigned VcoMult = (1200 % SysClkMHz == 0) ? 12 : 14;
+
+  if ((100 * VcoMult) % SysClkMHz != 0) begin : gen_bad_clk
+    $error("clkgen_boolean: no PLL setting gives %0d MHz", SysClkMHz);
+  end
+
   logic locked_pll;
   logic io_clk_buf;
   logic clk_50_buf;
@@ -31,9 +38,9 @@ module clkgen_boolean #(
     .COMPENSATION         ("ZHOLD"),
     .STARTUP_WAIT         ("FALSE"),
     .DIVCLK_DIVIDE        (1),
-    .CLKFBOUT_MULT        (12),
+    .CLKFBOUT_MULT        (VcoMult),
     .CLKFBOUT_PHASE       (0.000),
-    .CLKOUT0_DIVIDE       (1200 / SysClkMHz),
+    .CLKOUT0_DIVIDE       (100 * VcoMult / SysClkMHz),
     .CLKOUT0_PHASE        (0.000),
     .CLKOUT0_DUTY_CYCLE   (0.500),
     .CLKIN1_PERIOD        (10)

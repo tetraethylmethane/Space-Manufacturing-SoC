@@ -83,6 +83,28 @@ core's instruction register through the vote (30 logic levels) on a nearly
 full device, so anything added to it will need another look. None has been
 run on the board yet.
 
+### With the 48 KB data RAM (24 Dec 2026)
+
+The data RAM (`u_dram`, 12 tiles, plus 3 for its check bits in C1–C4)
+fills the block RAM and lengthens the load path, so the ladder was built
+again. Board builds, same settings as above (`perf`; C4 also `nobrampwr`):
+
+| | C0 50 MHz | C1 40 MHz | C2 40 MHz | C3 40 MHz | C4 40 MHz | C4 35 MHz |
+|---|---|---|---|---|---|---|
+| LUTs | 12,685 | 16,094 (+27 %) | 16,586 (+31 %) | 20,132 (+59 %) | 26,500 | 26,346 (+108 %) |
+| FFs | 11,216 | 13,206 | 13,324 | 16,089 | 19,022 | 19,022 |
+| BRAM tiles | 64.5 | 74.5 | 74.5 | 74.5 | 74.5 | 74.5 |
+| WNS | +0.059 ns | +1.107 ns | +0.407 ns | +0.558 ns | −0.429 ns | +0.455 ns |
+
+C4 no longer meets 40 MHz. Its worst path runs from one core's instruction
+register to the write port of the instruction RAM's check bits, and three
+quarters of its delay is routing on a device with 81 % of its LUTs used. C4
+therefore runs at 35 MHz (`--SysClkMHz=35`, firmware built with
+`-DSYSCLK_FREQ=35000000`); `clkgen_boolean` takes the PLL's VCO to
+1,400 MHz for that clock. C2 meets 40 MHz. With the hierarchy kept, the
+builds miss by more (C1 −0.099 ns, C3 −0.839 ns, C4 at 40 MHz −2.645 ns;
+C0 +0.089 ns), so only the board builds decide the clock.
+
 Where the cost goes (LUTs / FFs, 40 MHz builds):
 
 | Block | C0 | C1 | C3 | C4 |
@@ -105,11 +127,12 @@ Files: `hardening/summary.md` (every build, every block);
 `hardening/c<config>_<MHz>-{util,util_hier,timing,power}.rpt`. Reproduce
 with `util/hardening_builds.ps1` (about an hour per build).
 
-## Fault injection (23 Nov 2026)
+## Fault injection (25 Dec 2026, with the 48 KB data RAM)
 
 Single-bit flips in the Verilator model (target `sim_fi`, injector
 `dv/verilator/fault_inject.sv`) while the core runs a fixed workload
-(`sw/c/tests/fi_workload`: matrix multiply, sort and CRC-32, 684k cycles).
+(`sw/c/tests/fi_workload`: matrix multiply, sort and CRC-32, 684k cycles in
+C0 and 717k in C1–C4). The workload's data are in the data RAM.
 300 faults per target at random cycles and bits, the same faults (seed 1) in
 every configuration, so the columns are a paired comparison. The program's
 image is in the simulated flash, so the loader reloads it after a fault
@@ -130,40 +153,46 @@ Silent / detected / corrected, out of 300 per target:
 
 | Target | C0 | C1 | C2 | C3 | C4 |
 |---|---|---|---|---|---|
-| Register file | **77** / 25 / 0 | 0 / 100 / 0 | 0 / 100 / 0 | 0 / 100 / 0 | 0 / 0 / 181 |
-| Instruction register (ID stage) | **88** / 100 / 0 | **84** / 86 / 0 | **84** / 86 / 0 | 0 / 269 / 0 | 0 / 0 / 243 |
-| PC (ID stage) | **4** / 55 / 0 | 0 / 47 / 0 | 0 / 259 / 0 | 0 / 300 / 0 | 0 / 0 / 260 |
-| RAM (workload data) | **134** / 0 / 0 | 0 / 0 / 137 | 0 / 0 / 137 | 0 / 0 / 137 | 0 / 0 / 137 |
-| **Total silent** | **303** | **84** | **84** | **0** | **0** |
+| Register file | **77** / 25 / 0 | 0 / 101 / 0 | 0 / 101 / 0 | 0 / 101 / 0 | 0 / 0 / 191 |
+| Instruction register (ID stage) | **69** / 117 / 0 | **68** / 104 / 0 | **68** / 104 / 0 | 0 / 263 / 0 | 0 / 0 / 239 |
+| PC (ID stage) | **7** / 58 / 0 | **6** / 46 / 0 | 0 / 259 / 0 | 0 / 300 / 0 | 0 / 0 / 259 |
+| Data RAM (workload data) | **134** / 0 / 0 | 0 / 0 / 141 | 0 / 0 / 141 | 0 / 0 / 141 | 0 / 0 / 141 |
+| **Total silent** | **287** | **74** | **68** | **0** | **0** |
+
+Before the data RAM (23 Nov 2026, workload data in the main RAM) the totals
+were 303, 84, 84, 0 and 0. The data RAM's ECC is counted in its own error
+counters, which the workload reports since 25 Dec 2026; the data RAM rows
+were rerun with the same faults once it did (the kernel is unchanged, the
+report at the end prints two more counters).
 
 Findings:
 
-- **Silent corruption falls from 303 of 1,200 to none** in C3 and C4 (fewer
+- **Silent corruption falls from 287 of 1,200 to none** in C3 and C4 (fewer
   than about 0.25 % at 95 % confidence).
-- **RAM ECC corrects every memory flip that mattered**, 137 of 137, from C1
-  on. In C0 those flips gave 134 wrong answers with no warning.
+- **Data RAM ECC corrects every memory flip that mattered**, 141 of 141,
+  from C1 on. In C0 those flips gave 134 wrong answers with no warning.
 - **Each layer covers specific state.** Register-file ECC catches every
-  register fault from C1; the PC check catches every PC fault from C2; the
-  instruction register is covered only by lockstep (C3) or voting (C4).
+  register fault from C1; the PC check catches every PC fault from C2 (C1
+  still lets 6 through); the instruction register is covered only by
+  lockstep (C3) or voting (C4).
 - **Every detected fault is recovered**: after the reset and reload the
-  workload gives the right answer. That includes all 118 exceptions in C0,
-  which recover now that an exception resets the SoC. (One C1 run first
-  looked unrecovered: the campaign then limited each run to 60 s of wall
-  time, and a late fault plus the rerun took longer on a busy machine. Runs
-  are now limited in simulated cycles, four times the fault-free run, and
-  that run recovers.)
+  workload gives the right answer. That includes all 135 exceptions in C0,
+  which recover now that an exception resets the SoC. Runs are limited in
+  simulated cycles, four times the fault-free run, so machine load cannot
+  change an outcome.
 - **Detection is broad, and each detection costs a reset.** The PC check and
   lockstep flag any divergence, including ones the program would have
   survived: in C3 all 300 PC flips cause a reset and a reload, where C0
-  survived 241 of them unaided.
+  survived 235 of them unaided.
 - **Voting recovers without losing the result**: in C4 every fault in the
   first core was outvoted, the resync reset brought the cores back into step,
   and all 1,200 runs gave the right answer.
 - **The reload matters.** A second C3 campaign without the program image in
-  flash (`fi_C3_noreload.csv`) left 2 instruction-register faults failing
-  after the reset: lockstep compares the two cores two cycles apart, so a
-  store from the faulty core reached RAM before the alert, and corrupted the
-  program itself. With the reload all 269 recovered. A flight board must
+  flash (`fi_C3_noreload.csv`) left 1 instruction-register fault failing
+  after the reset (2 before the data RAM): lockstep compares the two cores
+  two cycles apart, so a store from the faulty core reached RAM before the
+  alert, and corrupted the program itself. With the reload all 263
+  recovered. A flight board must
   therefore have the image in flash; firmware can check RELOAD STATUS after
   a reset (`2`, no image, means it is running on whatever RAM held).
 
@@ -180,10 +209,32 @@ Limits:
 - Upsets in the FPGA's configuration memory are not modelled here. The SEM
   controller is in every board bitstream (`0x1001_3000`), and its command
   encodings match AMD PG036 (v4.1, Figures 3-14 to 3-16). The board-side
-  campaign, `sw/c/tests/sem_campaign` (bitstream `build_board_sem`), has not
-  been run yet; see `doc/testing.md`.
+  campaign, `sw/c/tests/sem_campaign` (bitstream `build_dram_board_sem`),
+  has not been run on the board yet; in simulation, against a behavioural
+  model of the controller, it corrects every injection. See
+  `doc/testing.md`.
 
 Files: `fault_injection/fi_C<n>.csv` and `fi_C3_noreload.csv`, one row per
 fault. Reproduce: build each simulator (`fusesoc ... --target=sim_fi
 --HardenConfig=<n>`, see `doc/testing.md`) and run `util/fault_campaign.py`
 (one to two hours per configuration on two cores).
+
+### Inspection model (25 Dec 2026)
+
+A first, small RTL campaign on the model's workload (`fi_inspect`: one patch
+and the global network, random weights), C0, 20 faults per target, the same
+faults with the hooks off and on:
+
+| Target | Hooks off: masked / benign / silent / detected | Hooks on: masked / benign / silent / detected |
+|---|---|---|
+| Weights in the instruction RAM | 12 / 8 / 0 / 0 | 10 / 0 / 0 / 10 |
+| Activations and results in the data RAM | 15 / 5 / 0 / 0 | 16 / 3 / 0 / 1 |
+| Register file | 12 / 5 / 1 / 2 | 12 / 1 / 0 / 7 |
+
+*Benign*: the logits changed, the verdict did not; *detected* includes the
+hooks' own detections and, for the register file, traps and watchdog
+resets. Every weight fault that changed the output is caught by the weight
+CRC with the hooks on. The sample is too small for rates; the full-window
+software campaign is in `fault_injection/fi_inspect_sw.csv` and
+`doc/model-architecture.md` section 8. Files:
+`fault_injection/fi_inspect_C0.csv`, `fi_inspect_hooks_C0.csv`.

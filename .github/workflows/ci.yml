@@ -3,7 +3,9 @@ name: CI
 # Builds the firmware and the Verilator model, then runs:
 # - the block testbenches in dv/blocks (every peripheral, util/run_block_tests.sh);
 # - hello-world, which must print over the simulated UART;
-# - the peripheral test (sw/c/tests/periph_test), which must report ALL PASS.
+# - the peripheral test (sw/c/tests/periph_test), which must report ALL PASS;
+# - the inspection networks' C kernels against their integer reference on
+#   the host (util/inspect_ref.py check), which must match bit for bit.
 
 on:
   push:
@@ -26,6 +28,23 @@ jobs:
 
       - name: Run block testbenches
         run: bash util/run_block_tests.sh
+
+  model:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install numpy
+        run: pip install --user --break-system-packages numpy
+
+      - name: Check the C kernels against the integer reference
+        run: python3 util/inspect_ref.py check --seeds 4
+
+      - name: Check the committed headers are generated from the reference
+        run: |
+          python3 util/inspect_ref.py gen --seed 1
+          git diff --exit-code sw/c/inspect
 
   sim:
     runs-on: ubuntu-24.04

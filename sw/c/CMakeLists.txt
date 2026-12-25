@@ -24,6 +24,7 @@ if(SIM_CTRL_OUTPUT)
 endif()
 
 add_subdirectory(common)
+add_subdirectory(inspect)
 add_subdirectory(demo)
 add_subdirectory(blank)
 add_subdirectory(tests)

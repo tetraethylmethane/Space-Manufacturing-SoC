@@ -4,6 +4,7 @@
 // over data in RAM, several rounds) ends with one line,
 //   FI: RESULT <signature> ALERTS <minor> <major> <bus> <bus errors>
 //       <ECC corrected> <ECC uncorrectable> <TMR mismatches> <reloads>
+//       <data RAM ECC corrected> <data RAM ECC uncorrectable>
 // that the campaign compares with a run without a fault. The system watchdog
 // is enabled, so a hang ends in a reset. After a reset by it the program
 // prints
@@ -42,6 +43,10 @@ static void report(void) {
   putchar(' ');
   puthex(errcnt_read(FDIR_BASE, ERRCNT_BUS_ERROR));
   for (int n = ERRCNT_ECC_CORRECTED; n <= ERRCNT_RELOAD; n++) {
+    putchar(' ');
+    puthex(errcnt_read(FDIR_BASE, n));
+  }
+  for (int n = ERRCNT_DRAM_CORRECTED; n <= ERRCNT_DRAM_UNCORRECTABLE; n++) {
     putchar(' ');
     puthex(errcnt_read(FDIR_BASE, n));
   }

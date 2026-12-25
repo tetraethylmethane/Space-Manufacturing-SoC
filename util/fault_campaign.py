@@ -5,10 +5,14 @@ Runs sw/c/tests/fi_workload once without a fault, then once per injected
 fault, and sorts each faulty run by what happened:
 
   masked      right result, nothing raised
+  benign      inspection workloads (fi_inspect): logits changed, verdict right
   corrected   right result; the fault was corrected on the way (ECC RAM) or
               outvoted (triplicated core, then brought back into step by a
               reset at the workload's resync point), and counted
-  sdc         wrong result, nothing raised (silent data corruption)
+  sdc         wrong result, nothing raised (silent data corruption); for the
+              inspection workloads, a wrong verdict
+  detected    an inspection hook (CRC, range or checksum) fired; the
+              workload then reran or reset
   alert       an Ibex alert was raised (the system watchdog then resets the
               SoC on a major alert)
   watchdog    the system watchdog reset the SoC after a hang or a bad kick
@@ -26,7 +30,9 @@ Usage (WSL):
   util/fault_campaign.py --sim ~/space-am-soc-fi0/sim_fi-verilator/Vtop_verilator \
       --label C0 --runs 200 --out fi_C0.csv
 Targets: rf (register file), instr (ID-stage instruction register), pc (ID-stage
-PC), ram (the workload's data arrays). The seed makes a campaign repeatable.
+PC), ram (the workload's data arrays, --ram-symbols), iram (instruction RAM
+words holding the symbols matched by --iram-symbols, such as the inspection
+weights). The seed makes a campaign repeatable.
 """
 import argparse
 import csv
@@ -41,10 +47,12 @@ from collections import Counter
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ELF = os.path.join(REPO, 'sw/c/build/tests/fi_workload')
-TARGETS = {'rf': 1, 'instr': 2, 'pc': 3, 'ram': 4}
-OUTCOMES = ['masked', 'corrected', 'sdc', 'alert', 'watchdog', 'trap', 'garbled', 'hang']
+TARGETS = {'rf': 1, 'instr': 2, 'pc': 3, 'ram': 4, 'iram': 5}
+OUTCOMES = ['masked', 'benign', 'corrected', 'sdc', 'detected', 'alert', 'watchdog', 'trap',
+            'garbled', 'hang']
 IMAGE = []  # plusargs for the flash image, set in main()
 RAM_BASE = 0x20000  # data RAM, where .data and .bss are; target 4 flips its words
+GOLDEN_VERDICT = []  # the golden run's FI: VERDICT, for the inspection workloads
 
 
 def run_once(sim, elf, target=0, cycle=0, index=0, bit=0, max_cycles=0):
@@ -88,11 +96,16 @@ def parse(log):
 
 def classify(log, golden, out='', timed_out=False):
     """Returns (outcome, recovered). Counters: minor, major, bus alerts, bus
-    errors, ECC corrected, ECC uncorrectable, TMR mismatches, reloads."""
+    errors, ECC corrected, ECC uncorrectable, TMR mismatches, reloads, and
+    (from the workloads built with the data RAM) its ECC corrected and
+    uncorrectable."""
     resets, kind, value, counts = parse(log)
     alert_seen = 'FI: major alert' in out
     raised = alert_seen or (counts is not None and sum(counts[:3]) > 0)
+    dram = counts[8:10] if counts is not None and len(counts) >= 10 else [0, 0]
+    raised = raised or dram[1] > 0
     trapped = 'FI: TRAP' in log
+    hooked = 'FI: DETECT' in log
     # Reset causes: 1 timeout, 2 bad kick, 3 fault (major alert), 4 software
     # (the workload after an exception or at a resync point), 5 resync deadline.
     resync = 'FI: RESYNC' in log or 5 in resets
@@ -100,6 +113,8 @@ def classify(log, golden, out='', timed_out=False):
         det = 'alert'
     elif trapped or kind == 'TRAP':
         det = 'trap'
+    elif hooked and set(resets) <= {4}:
+        det = 'detected'  # a hook fired; the workload reran or reset itself
     elif resets and not (resync and set(resets) <= {4, 5}):
         det = 'watchdog'
     else:
@@ -110,24 +125,28 @@ def classify(log, golden, out='', timed_out=False):
     if det:
         return det, ok
     if not ok:
+        v = re.findall(r'FI: VERDICT ([0-9A-Fa-f]+)', log)
+        if GOLDEN_VERDICT and v and int(v[-1], 16) == GOLDEN_VERDICT[0]:
+            return 'benign', True
         return 'sdc', False
-    if counts[4] > 0 or counts[6] > 0 or resync:
+    if counts[4] > 0 or counts[6] > 0 or dram[0] > 0 or resync:
         return 'corrected', True
     return 'masked', True
 
 
-def ram_words(elf):
+def symbol_words(elf, pattern, base):
+    """Word indices, from base, of the ELF symbols whose names match pattern."""
     nm = subprocess.run(['riscv32-unknown-elf-nm', '-S', elf], capture_output=True, text=True,
                         check=True).stdout
     words = []
     for line in nm.splitlines():
         f = line.split()
-        if len(f) == 4 and f[3] in ('a', 'b', 'c', 'data'):
+        if len(f) == 4 and re.fullmatch(pattern, f[3]):
             addr, size = int(f[0], 16), int(f[1], 16)
-            words += range((addr - RAM_BASE) // 4, (addr - RAM_BASE + size) // 4)
+            words += range((addr - base) // 4, (addr - base + size) // 4)
     if not words:
-        sys.exit('fi_workload symbols a, b, c, data not found')
-    return words
+        sys.exit(f'no symbols matching {pattern} in {elf}')
+    return words  # in nm's order, so that a seed gives the same faults as before
 
 
 def job(a):
@@ -144,6 +163,10 @@ def main():
     ap.add_argument('--label', required=True, help='configuration name, e.g. C0')
     ap.add_argument('--runs', type=int, default=200, help='faults per target')
     ap.add_argument('--targets', default='rf,instr,pc,ram')
+    ap.add_argument('--ram-symbols', default='a|b|c|data',
+                    help='regex of the data RAM symbols the ram target hits')
+    ap.add_argument('--iram-symbols', default='',
+                    help='regex of the instruction RAM symbols the iram target hits')
     ap.add_argument('--seed', type=int, default=1)
     ap.add_argument('--jobs', type=int, default=max(1, (os.cpu_count() or 2) - 1))
     ap.add_argument('--out', required=True)
@@ -151,7 +174,11 @@ def main():
     ap.add_argument('--recheck', action='store_true',
                     help='rerun only the rows of --out that ended detected but unrecovered, or hung, '
                          'and rewrite them (for runs cut short by an earlier, time-based limit)')
+    ap.add_argument('--redo-targets', default='',
+                    help='rerun every row of --out on these targets (comma-separated) with the '
+                         'same faults, and rewrite them')
     args = ap.parse_args()
+    args.elf = os.path.abspath(args.elf)  # each run is in its own directory
 
     if not args.no_image:
         d = tempfile.mkdtemp(prefix='fi_img_')
@@ -164,25 +191,33 @@ def main():
     if kind != 'RESULT' or resets or sum(alerts) != 0 or not cycles:
         sys.exit(f'golden run failed: {log!r}')
     print(f'{args.label}: golden signature {golden:08x}, {cycles} cycles')
+    v = re.findall(r'FI: VERDICT ([0-9A-Fa-f]+)', log)
+    if v:
+        GOLDEN_VERDICT.append(int(v[-1], 16))
 
     rng = random.Random(args.seed)
-    words = ram_words(args.elf)
+    targets = args.targets.split(',')
+    words = symbol_words(args.elf, args.ram_symbols, RAM_BASE) if 'ram' in targets else []
+    iwords = symbol_words(args.elf, args.iram_symbols, 0) if 'iram' in targets else []
     start, end = 2000, cycles - 2000
     plan = []
     for t in args.targets.split(','):
         for _ in range(args.runs):
             cycle = rng.randint(start, end)
-            index = rng.choice(words) if t == 'ram' else rng.randint(1, 31)
+            index = (rng.choice(words) if t == 'ram' else rng.choice(iwords) if t == 'iram'
+                     else rng.randint(1, 31))
             plan.append((t, cycle, index, rng.randint(0, 31)))
 
     # Room for a fault late in the run, a watchdog timeout, the reload and a
     # full rerun (twice over for the triplicated core's resync).
     limit = 4 * cycles
-    if args.recheck:
+    if args.recheck or args.redo_targets:
         with open(args.out, newline='') as f:
             old = list(csv.reader(f))[1:]
+        again = set(args.redo_targets.split(',')) if args.redo_targets else set()
         redo = [i for i, r in enumerate(old)
-                if r[5] == 'hang' or (r[5] in ('alert', 'watchdog', 'trap') and r[6] == '0')]
+                if r[1] in again or (args.recheck and (
+                    r[5] == 'hang' or (r[5] in ('alert', 'watchdog', 'trap') and r[6] == '0')))]
         print(f'{args.label}: rechecking {len(redo)} rows')
         with mp.Pool(args.jobs) as pool:
             new = pool.map(job, [(args.sim, args.elf, golden, limit, (old[i][1], int(old[i][2]),
