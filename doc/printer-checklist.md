@@ -54,6 +54,20 @@ blank rather than guess.
 | S8 | Piezo bias | 0.5 V | VAUX1 | Voltage at the XADC pin, idle | | |
 | S9 | Sensor rates | As in spec section 3 | Firmware schedule | Confirm each part reaches its rate | | |
 
+## Layer camera
+
+From spec section 3.1. Set these when the camera is mounted, before any
+inspection images are collected: images taken before a change to the mount,
+lens or lighting cannot be used for training.
+
+| # | Value | Target | Used by | How to check | Measured / decided | Who, date |
+|---|---|---|---|---|---|---|
+| V1 | Resolution on the part | At least 4 px/mm over the whole 120 × 120 mm bed in the full 640×480 view | Inspection model, window placement | Image a ruler or the calibration grid at bed level and at 100 mm; count pixels per mm in each corner | | |
+| V2 | View angle | From above, as near perpendicular as the chamber allows | Window placement, classical layer-shift check | Record the mount position and the angle to the bed normal | | |
+| V3 | Focus | Sharp from 0 to 100 mm above the bed | Inspection model | Image a 0.4 mm line at bed level and at 100 mm; both must stay sharp | | |
+| V4 | Lighting | LED ring only, the same for every capture | Inspection model (fixed normalization) | Capture with the chamber closed and the ring at its working duty; record the duty | | |
+| V5 | Calibration grid | A grid on the bed, imaged once after mounting | Firmware: bed mm to sensor pixels | Store the grid image with the mount record; redo after any change to V1–V4 | | |
+
 ## Safety and recovery
 
 | # | Value | Target | Used by | How to check | Measured / decided | Who, date |
