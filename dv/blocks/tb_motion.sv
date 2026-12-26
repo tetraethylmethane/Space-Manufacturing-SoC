@@ -19,6 +19,7 @@ module tb_motion;
   localparam int NumAxes = 4, Depth = 16, Pulse = 125, MinInt = 250;
   localparam logic [31:0] Base = soc_pkg::MOTION_BASE;
   localparam logic [31:0] CTRL = Base + 32'h100, ACTIVE = Base + 32'h104, ENABLE = Base + 32'h108;
+  localparam logic [31:0] MODE = Base + 32'h10C;
 
   logic [NumAxes-1:0] step, dir, en, endstop = '0;
 
@@ -105,7 +106,7 @@ module tb_motion;
   endtask
 
   logic [31:0] r;
-  int          t0, n, want[$];
+  int          t0, n, xy_home, want[$];
 
   initial begin
     repeat (3) @(negedge clk);
@@ -256,6 +257,101 @@ module tb_motion;
     check(rises[3].size() == 3 && rdir[3][0] == 0, "DIR not inverted");
     bus_read(areg(3, 'h10), r);
     check(r == 3, "inverted DIR changed the position count");
+
+    // CoreXY mode: X = A + B and Y = A - B, endstops 0 and 1 are X and Y.
+    bus_write(areg(3, 'h14), 0);
+    bus_write(MODE, 1);
+    bus_read(MODE, r);
+    check(r == 1, "MODE write/read");
+    bus_write(areg(0, 'h14), 32'h6);  // stop on endstop, active high, at the minimum
+    bus_write(areg(1, 'h14), 32'h6);
+    bus_write(areg(0, 'h10), 0);
+    bus_write(areg(1, 'h10), 0);
+    bus_write(CTRL, 0);
+
+    // Homing X: A- and B- together; the X endstop stops both motors.
+    clear_log();
+    push(0, 300, 0, 1000, 0);
+    push(1, 300, 0, 1000, 0);
+    bus_write(CTRL, 1);  // loaded with RUN clear, so A and B step together
+    repeat (300 * 10 + 50) @(negedge clk);
+    endstop[0] = 1'b1;
+    repeat (3000) @(negedge clk);
+    n = rises[0].size();
+    check(rises[1].size() == n, $sformatf("X homing: A made %0d steps, B %0d", n, rises[1].size()));
+    check(n >= 10 && n <= 10 + 2 + 2, $sformatf("X homing: %0d steps, want 10 plus at most XyTol + 1", n));
+    for (int a = 0; a < 2; a++) begin
+      bus_read(areg(a, 'h0C), r);
+      check(r[3] && !r[0] && r[2], $sformatf("X homing: axis %0d STATUS %h, want stopped, flagged, empty", a, r));
+      bus_write(areg(a, 'h0C), 32'h8);
+    end
+    bus_read(areg(0, 'h10), r);
+    xy_home = $signed(r);
+    bus_read(areg(1, 'h10), r);
+    xy_home += $signed(r);
+
+    // Along the wall (+Y: A+ and B-) with X triggered: allowed. RUN is set, so
+    // B starts a few clocks after A and X dips by a step between them.
+    clear_log();
+    push(0, 300, 0, 20, 1);
+    push(1, 300, 0, 20, 0);
+    wait_idle(0);
+    wait_idle(1);
+    check(rises[0].size() == 20 && rises[1].size() == 20,
+          $sformatf("+Y along the X wall: %0d and %0d steps, want 20", rises[0].size(), rises[1].size()));
+
+    // Away from X (A+, B+): allowed.
+    clear_log();
+    push(0, 300, 0, 10, 1);
+    push(1, 300, 0, 10, 1);
+    wait_idle(0);
+    wait_idle(1);
+    check(rises[0].size() == 10 && rises[1].size() == 10, "away from the X endstop: not 10 steps each");
+
+    // Back towards X: stopped where homing stopped, give or take a step.
+    clear_log();
+    push(0, 300, 0, 100, 0);
+    push(1, 300, 0, 100, 0);
+    repeat (300 * 40) @(negedge clk);
+    bus_read(areg(0, 'h10), r);
+    n = $signed(r);
+    bus_read(areg(1, 'h10), r);
+    n += $signed(r);
+    check(n >= xy_home - 2 && n <= xy_home + 2,
+          $sformatf("towards X again: stopped at X = %0d steps, homing stopped at %0d", n, xy_home));
+    bus_read(areg(0, 'h0C), r);
+    check(!r[0] && r[2], "towards X again: A still running");
+    bus_read(areg(1, 'h0C), r);
+    check(!r[0] && r[2], "towards X again: B still running");
+
+    // A diagonal on B alone (B-: X- and Y+) with X triggered: stopped too.
+    for (int a = 0; a < 2; a++) bus_write(areg(a, 'h0C), 32'h8);
+    clear_log();
+    push(1, 300, 0, 50, 0);
+    repeat (300 * 60) @(negedge clk);
+    check(rises[1].size() <= 2 + 1, $sformatf("B- into the X endstop: %0d steps", rises[1].size()));
+
+    // Homing Y: A- and B+; the Y endstop stops both.
+    bus_write(CTRL, 0);
+    endstop[0] = 1'b0;
+    for (int a = 0; a < 2; a++) bus_write(areg(a, 'h0C), 32'h8);
+    clear_log();
+    push(0, 300, 0, 1000, 0);
+    push(1, 300, 0, 1000, 1);
+    bus_write(CTRL, 1);
+    repeat (300 * 10 + 50) @(negedge clk);
+    endstop[1] = 1'b1;
+    repeat (3000) @(negedge clk);
+    check(rises[0].size() == rises[1].size() && rises[0].size() <= 10 + 2 + 2,
+          $sformatf("Y homing: %0d and %0d steps", rises[0].size(), rises[1].size()));
+    bus_read(areg(1, 'h0C), r);
+    check(r[3] && !r[0], $sformatf("Y homing: axis 1 STATUS %h", r));
+    endstop[1] = 1'b0;
+    for (int a = 0; a < 2; a++) begin
+      bus_write(areg(a, 'h0C), 32'h8);
+      bus_write(areg(a, 'h14), 0);
+    end
+    bus_write(MODE, 0);
 
     // Unused offsets read 0.
     bus_read(Base + 32'h80, r);

@@ -25,6 +25,7 @@
 #define MOTION_CTRL (MOTION_BASE + 0x100)
 #define MOTION_ACTIVE (MOTION_BASE + 0x104)
 #define MOTION_ENABLE (MOTION_BASE + 0x108)
+#define MOTION_MODE (MOTION_BASE + 0x10C)  // [0] CoreXY: axes 0, 1 are motors A, B
 
 #define MOTION_STATUS_ACTIVE (1 << 0)
 #define MOTION_STATUS_FULL (1 << 1)
@@ -45,6 +46,10 @@ int motion_push(int axis, uint32_t interval, int16_t add, uint16_t count, int di
 
 // Start or hold all axes. Queue segments with RUN clear to start axes together.
 void motion_run(int run);
+
+// CoreXY mode: axes 0 and 1 are motors A and B (X = A + B, Y = A - B), and
+// endstops 0 and 1 stop both of them as the X and Y endstops (rtl/system/motion.sv).
+static inline void motion_corexy(int on) { DEV_WRITE(MOTION_MODE, on ? 1u : 0u); }
 
 // Stop every axis at once and empty every queue. Positions are kept.
 void motion_abort(void);

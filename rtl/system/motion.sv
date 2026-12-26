@@ -26,7 +26,23 @@
 //                       and every queue is emptied (positions are kept)
 //   +0x104 ACTIVE   r   [NumAxes-1:0] active per axis
 //   +0x108 ENABLE   rw  [NumAxes-1:0] driver enable outputs
+//   +0x10C MODE     rw  [0] CoreXY: axes 0 and 1 are motors A and B of a
+//                       CoreXY frame, X = A + B and Y = A - B in steps, and
+//                       endstop inputs 0 and 1 are the X and Y endstops
 // Other offsets read as 0.
+//
+// Endstops. Normally an axis with CONFIG[1] set stops, and its queue is
+// emptied, when its endstop reads triggered while it moves in the CONFIG[3]
+// direction. In CoreXY mode that rule cannot work for axes 0 and 1, because
+// X and Y each move both motors. Instead, X and Y are watched as coordinates:
+// while the X endstop reads triggered, a step that takes X further towards the
+// endstop than it has been since the endstop triggered, and more than XyTol
+// steps past the trigger point, stops both motors and empties both queues
+// (Y likewise). CONFIG[1] and
+// CONFIG[3] of axis 0 apply to X and those of axis 1 to Y; CONFIG[3] = 0
+// means the endstop is at the minimum. Moves away, and moves along the wall
+// in which A and B step together, are allowed. Writing POSITION of axis 0 or
+// 1 sets the trigger point to the new coordinate.
 //
 // Pin timing: STEP is high for PulseCycles. DIR changes only while STEP is
 // low, at least MinInterval - PulseCycles clocks before the next step.
@@ -35,6 +51,7 @@ module motion #(
   parameter int unsigned Depth       = 16,   // segments per axis queue
   parameter int unsigned PulseCycles = 125,  // 2.5 us at 50 MHz
   parameter int unsigned MinInterval = 250,  // 5 us: at most 200 k steps/s
+  parameter int unsigned XyTol       = 0,    // CoreXY overtravel allowed past the trigger point, in steps
   parameter int unsigned AddrWidth   = 32,
   parameter int unsigned DataWidth   = 32,
   parameter int unsigned RegAddr     = 12
@@ -87,7 +104,7 @@ module motion #(
   assign ax = axis_sel[AxW-1:0];
   assign glob_hit = (reg_addr[RegAddr-1:4] == (RegAddr-4)'('h10));
 
-  logic run_q, abort;
+  logic run_q, abort, corexy_q;
   logic [NumAxes-1:0] enable_q;
 
   assign abort = wr && glob_hit && reg_addr[3:2] == 2'd0 && device_wdata_i[1];
@@ -96,9 +113,11 @@ module motion #(
     if (!rst_ni) begin
       run_q    <= 1'b0;
       enable_q <= '0;
+      corexy_q <= 1'b0;
     end else if (wr && glob_hit) begin
       if (reg_addr[3:2] == 2'd0) run_q    <= device_wdata_i[0];
       if (reg_addr[3:2] == 2'd2) enable_q <= device_wdata_i[NumAxes-1:0];
+      if (reg_addr[3:2] == 2'd3) corexy_q <= device_wdata_i[0];
     end
   end
   assign en_o = enable_q;
@@ -108,6 +127,53 @@ module motion #(
   logic [LvlW-1:0]    level    [NumAxes];
   logic [31:0]        position [NumAxes];
   logic [3:0]         cfg      [NumAxes];
+
+  // ------------------------------------------------------ CoreXY endstops ---
+
+  // X = A + B and Y = A - B, one bit wider than a position. While an endstop
+  // reads clear, its limit follows the coordinate, so on the clock it
+  // triggers the limit holds the coordinate it triggered at.
+  // Each coordinate also keeps the furthest point it has reached towards its
+  // endstop since the endstop triggered.
+  logic signed [32:0] xy_now [2], xy_lim_q [2], xy_ext_q [2];
+  logic               pos_wr_q;
+  logic               xy_stop;
+  logic [1:0]         xy_over, xy_deeper;
+
+  assign xy_now[0] = $signed({position[0][31], position[0]}) + $signed({position[1][31], position[1]});
+  assign xy_now[1] = $signed({position[0][31], position[0]}) - $signed({position[1][31], position[1]});
+
+  // A coordinate is over when it goes past the furthest point it had reached
+  // and more than XyTol past the trigger point. Steps of A and B that do not
+  // move it further (a move along the wall, even with the two motors a few
+  // clocks apart) are allowed. Each attempt to drive further in stops one
+  // step past where the last one stopped. The clock after a POSITION write is
+  // skipped, because the coordinate jumps then.
+  for (genvar c = 0; c < 2; c++) begin : g_xy_over
+    assign xy_deeper[c] = cfg[c][3] ? (xy_now[c] > xy_ext_q[c]) : (xy_now[c] < xy_ext_q[c]);
+    assign xy_over[c]   = corexy_q && cfg[c][1] && es_in[c] && !pos_wr_q && xy_deeper[c] &&
+                          (cfg[c][3] ? (xy_now[c] > xy_lim_q[c] + 33'(XyTol))
+                                     : (xy_now[c] < xy_lim_q[c] - 33'(XyTol)));
+  end
+  assign xy_stop = |xy_over;
+
+  always_ff @(posedge clk_i or negedge rst_ni) begin
+    if (!rst_ni) begin
+      pos_wr_q <= 1'b0;
+      xy_lim_q <= '{default: '0};
+      xy_ext_q <= '{default: '0};
+    end else begin
+      pos_wr_q <= wr && axis_hit && axis_reg == 3'd4 && axis_sel < 3'd2;
+      for (int c = 0; c < 2; c++) begin
+        if (!es_in[c] || pos_wr_q) begin
+          xy_lim_q[c] <= xy_now[c];
+          xy_ext_q[c] <= xy_now[c];
+        end else if (xy_deeper[c]) begin
+          xy_ext_q[c] <= xy_now[c];
+        end
+      end
+    end
+  end
 
   // ---------------------------------------------------------------- axes ---
 
@@ -171,7 +237,7 @@ module motion #(
     logic [15:0]        left_q;   // steps left in this segment
     logic signed [15:0] add_q;
     logic [PulseW-1:0]  pulse_q;
-    logic               expire, last, load, es_stop;
+    logic               expire, last, load, es_stop, es_stop_own;
     logic [24:0]        next_int;
 
     assign expire  = active_q && timer_q == 24'd1;
@@ -179,7 +245,13 @@ module motion #(
     // Start the next segment on the clock the current one ends, or when idle.
     assign load    = run_q && !empty && (!active_q || (expire && last));
     assign pop     = load && !flush;
-    assign es_stop = cfg_q[1] && es_in[a] && active_q && (dir_q == cfg_q[3]);
+    assign es_stop_own = cfg_q[1] && es_in[a] && active_q && (dir_q == cfg_q[3]);
+    if (a < 2) begin : g_xy_axis
+      // In CoreXY mode the X and Y rule replaces the per-axis one on A and B.
+      assign es_stop = corexy_q ? xy_stop : es_stop_own;
+    end else begin : g_own_axis
+      assign es_stop = es_stop_own;
+    end
     assign flush   = abort || es_stop;
 
     // Interval after a step, kept within [MinInterval, 2^24 - 1].
@@ -302,6 +374,7 @@ module motion #(
           2'd0: device_rdata_o <= {31'b0, run_q};
           2'd1: device_rdata_o <= 32'(active);
           2'd2: device_rdata_o <= 32'(enable_q);
+          2'd3: device_rdata_o <= {31'b0, corexy_q};
           default: device_rdata_o <= '0;
         endcase
       end
