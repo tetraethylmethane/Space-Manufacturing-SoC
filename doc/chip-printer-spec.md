@@ -54,8 +54,11 @@ What the hardware guarantees:
 - Moves are queued as segments (count, first interval, interval change per
   step), so speed and linear acceleration are exact to the 20 ns clock.
   Channels queued together start on the same clock.
-- An endstop stops its channel in hardware and empties its queue, without
-  firmware. Moving away from a triggered endstop is allowed.
+- An endstop stops its axis in hardware and empties its queue, without
+  firmware. Moving away from a triggered endstop is allowed. With the motion
+  block in CoreXY mode (MODE bit 0), the X and Y endstops each stop both
+  motors A and B, on the first step that takes X or Y past where the endstop
+  triggered; a move along the wall is allowed.
 
 Mechanics (target):
 
@@ -311,9 +314,10 @@ on. The watchdog (WP2) will drive all four low.
 
 The HX711 is read by firmware through GPIO (SCK is output bit 16, DOUT input
 bit 19). Endstops X, Y and Z feed motion channels 0, 1 and 2. On CoreXY an X
-or Y move turns both motors, so for homing X and Y the firmware turns off
-stop-on-endstop for channels 0 and 1, watches the ENDSTOP register and
-aborts; the hardware stop applies as is to Z.
+or Y move turns both motors, so the firmware sets the motion block's CoreXY
+mode, in which the X and Y endstops stop both motors; the hardware stop
+applies as is to Z. (Before 26 Dec 2026 the block stopped only the endstop's
+own channel, and the firmware had to home X and Y by polling.)
 
 ## 9. Change log
 
@@ -326,3 +330,4 @@ aborts; the hardware stop applies as is to Z.
 | 21 Nov 2026 | Camera pins added to the board pin file; the camera block and the QSPI weight streamer built. |
 | 21 Nov 2026 | Thermal interlock, system watchdog and error counters added to the safety envelope. Values to confirm on the machine listed in [printer-checklist.md](printer-checklist.md). |
 | 23 Dec 2026 | Section 3.1: camera resolution and windowed capture, with target values for the camera's mount, view, focus and lighting; open item 9. |
+| 26 Dec 2026 | Section 2.1 and 8: the motion block's CoreXY mode stops both motors on the X and Y endstops; the firmware no longer homes X and Y by polling. |

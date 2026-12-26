@@ -2,12 +2,14 @@
 # Build the C firmware and produce RAM images (.vmem, baked into the bitstream) for
 # hello_world (sw/c/build/demo/hello_world/demo.vmem) and the peripheral test
 # (sw/c/build/tests/periph_test.vmem), and a 40 MHz set for the hardened
-# builds and a 35 MHz set for C4. Also builds periph_test_sim for Verilator.
+# builds and a 35 MHz set for C4. Also builds periph_test_sim and printer_sil
+# for Verilator.
 set -euo pipefail
 export PATH="$HOME/tools/rv32/bin:$HOME/.local/bin:$PATH"
 cd "$(dirname "$0")/.."
 cmake -S sw/c -B sw/c/build -DCMAKE_BUILD_TYPE=Release >/dev/null
-cmake --build sw/c/build --target demo periph_test periph_test_sim fi_workload reload_test sem_campaign -j"$(nproc)"
+cmake --build sw/c/build --target demo periph_test periph_test_sim fi_workload reload_test sem_campaign \
+  printer_sil -j"$(nproc)"
 for elf in sw/c/build/demo/hello_world/demo sw/c/build/tests/periph_test sw/c/build/tests/sem_campaign; do
   riscv32-unknown-elf-objcopy -O binary "$elf" "$elf.bin"
   python3 util/bin2vmem.py "$elf.bin" "$elf.vmem"

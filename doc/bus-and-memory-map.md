@@ -127,7 +127,9 @@ Notes:
   while full; write 1 to clear 3 or 4; bits 12:8 queue level), POSITION +0x10,
   CONFIG +0x14 (invert DIR, stop on endstop, endstop polarity, DIR towards the
   endstop), ENDSTOP +0x18. Global: CTRL +0x100 (bit 0 RUN, write bit 1 to
-  abort), ACTIVE +0x104, ENABLE +0x108. Queues hold 16 segments; segments join
+  abort), ACTIVE +0x104, ENABLE +0x108, MODE +0x10C (bit 0 CoreXY: axes 0 and
+  1 are motors A and B, X = A + B and Y = A − B, and the X and Y endstops stop
+  both motors). Queues hold 16 segments; segments join
   with no gap; axes queued with RUN clear start on the same clock. STEP is
   high for 2.5 µs, steps are at least 5 µs apart, and DIR changes only while
   STEP is low.

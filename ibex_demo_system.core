@@ -93,6 +93,7 @@ filesets:
       - dv/blocks/ov7670_model.sv: { file_type: systemVerilogSource }
       - dv/verilator/fault_inject.sv: { file_type: systemVerilogSource }
       - dv/verilator/sem_model.sv: { file_type: systemVerilogSource }
+      - dv/verilator/printer_model.sv: { file_type: systemVerilogSource }
       - dv/verilator/top_verilator.sv: { file_type: systemVerilogSource }
       - dv/verilator/ibex_demo_system.cc: { file_type: cppSource }
       - dv/verilator/ibex_demo_system.h:  { file_type: cppSource, is_include_file: true}
@@ -177,6 +178,11 @@ parameters:
   FAULT_INJECT:
     datatype: bool
     description: Build the single-bit fault injector into the simulator (sim_fi)
+    paramtype: vlogdefine
+
+  PRINTER_SIL:
+    datatype: bool
+    description: Connect the printer plant model in place of the test loopbacks (sim_printer)
     paramtype: vlogdefine
 
   # For value definition, please see ip/prim/rtl/prim_pkg.sv
@@ -359,6 +365,32 @@ targets:
       - PRIM_DEFAULT_IMPL=prim_pkg::ImplGeneric
       - HardenConfig
       - FAULT_INJECT=true
+
+  # Software in the loop with the printer plant model (util/run_printer_sil.sh):
+  # board heater channels and XADC inputs, no tracing, the configuration set
+  # with --HardenConfig.
+  sim_printer:
+    <<: *default_target
+    default_tool: verilator
+    filesets_append:
+      - files_verilator
+    toplevel: top_verilator
+    tools:
+      verilator:
+        mode: cc
+        verilator_options:
+          - '-CFLAGS "-std=c++14 -Wall -O2 -DTOPLEVEL_NAME=top_verilator"'
+          - '-LDFLAGS "-pthread -lutil -lelf"'
+          - "-Wall"
+          - "--unroll-count 72"
+          # The testbench writes the XADC model's registers, which its
+          # initial block also sets.
+          - "-Wno-MULTIDRIVEN"
+          - "-Wno-REALCVT"
+    parameters:
+      - PRIM_DEFAULT_IMPL=prim_pkg::ImplGeneric
+      - HardenConfig
+      - PRINTER_SIL=true
 
   # Compliance testing (util/run_riscof.sh): 4 MiB RAM at 0x00400000, no tracing.
   sim_riscof:

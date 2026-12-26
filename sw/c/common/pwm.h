@@ -11,6 +11,10 @@ typedef uint32_t* pwm_t;
 
 #define PWM_FROM_ADDR_AND_INDEX(addr, index) (&(((pwm_t)addr)[2 * index]))
 
+// counter and pulse_width are 8 bits (higher bits are dropped). The output is
+// high while pulse_width > the channel's count, so it is always on only with
+// counter <= 254 and pulse_width = counter + 1: with counter 255, a
+// pulse_width of 256 wraps to 0 and the output stays off.
 void set_pwm(pwm_t pwm, uint32_t counter, uint32_t pulse_width);
 
 // Prescaler of channel `index` at PWM base `addr`: the channel's counter
