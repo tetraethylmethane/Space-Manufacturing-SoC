@@ -223,7 +223,7 @@ RAM. The kernels work on 32-bit words: four channels at a time in the
 depthwise layers, four outputs by four inputs per load in the pointwise
 layers.
 
-| Run | C0 cycles | C0 cycles per MAC | C1 cycles | C1 cycles per MAC |
+| Run | C0 cycles | C0 cycles per MAC | C1 and C4 cycles | C1 and C4 cycles per MAC |
 |---|---|---|---|---|
 | One patch | 9.15 M | 13.6 | 9.16 M | 13.7 |
 | One patch, all hooks on | 10.66 M | 15.9 | 10.67 M | 15.9 |
@@ -233,7 +233,9 @@ layers.
 The data RAM's ECC in C1 costs 0.1 % on a patch and 1.8 % on the global
 network. Under ECC every byte store is a read-modify-write that can stall
 the next access; the global network stores more bytes per MAC. With 11
-patches a layer takes 105.2 M cycles in C1, 2.63 s at 40 MHz.
+patches a layer takes 105.2 M cycles in C1, 2.63 s at 40 MHz. C4 takes
+the same cycles as C1, to the cycle: the vote adds no stalls. With 9
+patches a layer takes 86.9 M cycles in C4, 2.48 s at 35 MHz.
 
 The earlier estimate of 5–8 cycles per MAC was optimistic. About 5
 instructions go to each MAC (loads, unpacking bytes, multiply, add), and the
@@ -277,7 +279,7 @@ layer, where the firmware kicks the watchdog, so the chunks stay near the
    Owner: Chip, Printer.
 2. Done 25 Dec 2026: run time measured at 13.7 cycles per MAC; the patches
    are capped at 11 per layer (9 in C4). C1 measured the same within 0.1 %
-   per patch. Still to measure: C4, to confirm its cap. Kernel work on the
+   per patch, and C4 the same as C1, so both caps hold. Kernel work on the
    pointwise loop would raise the cap; the single-cycle multiplier and an
    accelerator are not pursued for now. Owner: Firmware.
 3. Done 25 Dec 2026: host reference and C kernels, bit-exact, checked in CI.
