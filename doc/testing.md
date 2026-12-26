@@ -158,9 +158,10 @@ Open the UART and press reset. Expected:
   report (lines `MF`, `SN`, `SC`, `FC`, `FS`), then `sem_campaign: MF
   <hex>`: the highest linear frame address of the device.
 - One line per injection, `SEM <n> <frame> <word> <bit>` and then
-  `corrected <clocks>` (found and repaired), `uncorrectable`, or `none`
-  (not seen within half a second), plus `app` if the check computation gave
-  a wrong answer meanwhile.
+  `corrected <clocks>` (found and repaired; clocks from Enter Observation
+  to the controller's report, to within about 1,000), `uncorrectable`, or
+  `none` (not seen within half a second), plus `app` if the check
+  computation gave a wrong answer meanwhile.
 - A summary: injected 200, corrected, uncorrectable, not seen, app errors.
 
 Most injected bits should come back `corrected`. `none` is possible for
