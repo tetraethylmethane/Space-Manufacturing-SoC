@@ -2,6 +2,8 @@
 
 Each peripheral is tested at three levels: on its own, inside the whole system
 in simulation, and on the board. The first two run in CI on every push.
+For step-by-step instructions to run each test, see
+[running-tests.md](running-tests.md).
 
 ## 1. Block testbenches
 
@@ -21,7 +23,7 @@ Needs Verilator 5 (uses `--binary --timing`). Takes about a minute.
 | Timer | `mtime` counts one per cycle; register read-back and byte writes; the interrupt fires when `mtime` reaches `mtimecmp`, stays set until `mtimecmp` is written, and respects the high word; carry into `mtimeh`; `err` on unmapped offsets |
 | PWM | All 12 channels: high time and period exact over a long window, for 0 %, 25 %, 50 %, full and over-range widths, `max = 0` (off) and periods from 2 to 256 cycles; channels independent; upper bits ignored; a prescaled channel's period exact (40 clocks), a relay-rate channel (19,531 clocks per tick) exact to the clock, and prescaler writes not aliasing channel 0 |
 | SPI | Idle levels (mode 0); SCK at 4 clocks per bit; MSB first; MOSI never changes on a rising SCK edge; 200-byte burst through the FIFO arrives intact and in order; TX full and empty flags; loopback read-back through the RX register; DIV 6 gives exactly 12 clocks per bit with the same checks; DIV 0 reads back as 1; chip selects reset high and reach the pins |
-| Motion | Pin timing on every step (STEP width, DIR never moving while STEP is high, DIR setup before the next step); constant speed and acceleration exact to the clock; the minimum interval enforced; segments joining with no gap, including a change of direction; two axes started together stepping on the same clock; queue full, overflow and abort; the endstop stopping an axis and emptying its queue, moving away allowed and moving towards it again refused; DIR inversion |
+| Motion | Pin timing on every step (STEP width, DIR never moving while STEP is high, DIR setup before the next step); constant speed and acceleration exact to the clock; the minimum interval enforced; segments joining with no gap, including a change of direction; two axes started together stepping on the same clock; queue full, overflow and abort; the endstop stopping an axis and emptying its queue, moving away allowed and moving towards it again refused; DIR inversion; in CoreXY mode, the X and Y endstops stopping both motors together when homing, a move along the wall (even with the motors a few clocks apart) and a move away allowed, a move back stopped where homing stopped, a one-motor diagonal into the endstop stopped |
 | XADC | Against a DRP model (`xadc_model.sv`): every register holds the model's value after a pass and follows changes; with aux channels 0 and 2 enabled, they read the model and others read 0; the pass counter runs at the expected rate; only status registers are read over DRP, one read at a time; writes ignored, unused offsets read 0 |
 | I²C | Against two target models on one bus (`i2c_target.sv`, EEPROM-like, one of them stretching the clock): reset rate 100 kHz or slower; SCL period, high and low phases; SDA setup before SCL rises and no change as SCL falls; START, repeated START and STOP seen on the wires; multi-byte write and read-back; NACK reported for an empty address and cleared by the next command; clock stretching waited out; commands while busy dropped; a device holding SCL low makes the controller give up after TIMEOUT clocks, release both lines and flag it, and the next command works; TIMEOUT 0 waits indefinitely; stretching honoured at PRESCALE 1 |
 | QSPI | Against an S25FL128S model (`qspi_flash_model.sv`) that starts with QUAD clear: on every clock, no bus contention, SCK low when CS falls, DQ0 steady while SCK is high, SCK high for exactly DIV + 1 clocks; eight wake clocks with CS high after reset; flash ID; fast and plain reads at DIV 0–3 with partial last words; a quad read before QUAD is set returns the pull-ups; write enable and write registers set QUAD; quad reads across the top of the address space; with nobody reading, the FIFO fills, SCK stops low with CS low and no byte is lost; registers and START locked while busy; ABORT; underflow; 300 random transfers |
@@ -195,6 +197,63 @@ for c in 0 1 2 3 4; do
     --tool=verilator --setup --build lowrisc:ibex:demo_system --HardenConfig=$c
 done
 ```
+
+## Printer in the loop
+
+`dv/verilator/printer_model.sv` stands in for the printer, so that firmware
+can be developed and tested before the machine exists. The firmware sees only
+the pins, as on the board. The model is built into its own simulator (the
+`sim_printer` target), with the board's heater channels 12–14, heater masks
+and XADC inputs; the `sim` target and its loopbacks are unchanged.
+
+| Part | Model |
+|---|---|
+| Motion | CoreXY (A = X + Y, B = X − Y), 80 steps/mm on A and B, 400 on Z, 93 on E. Endstops at X, Y and Z 0. Counts crashes (2 mm past an endstop, or outside the build volume), steps faster than a motor can follow (lost), steps while a driver is disabled, and extrusion below 170 °C |
+| Heaters | One thermal node each for the hot end (40 W), bed (100 W) and chamber walls (80 W), driven by the heater pins' duty. Thermal time runs `+printer_speedup` times faster than the clock, so a heat-up takes milliseconds of simulated time; firmware run against it divides its PWM period and control intervals by the same factor |
+| Thermocouples | Two MAX6675 on SPI CS0 and CS1, with the real word format, the 0.22 s conversion (a read during it restarts it and returns the old value) and the 100 ns SCK timing checked |
+| Thermistors | 100 k NTC, B 3950, in a 4.7 k divider from 1.0 V, on VAUX0 (bed) and VAUX8 (chamber) |
+| Camera | A top-down 320 × 240 image at 4 px/mm, through the OV7670 model: dark bed, and a 0.4 mm bright bead laid wherever the nozzle moves with extruder steps behind it. Dim unless the LED ring (PWM 15) is on |
+
+The values are the targets of [chip-printer-spec.md](chip-printer-spec.md),
+to be replaced by the measured ones ([printer-checklist.md](printer-checklist.md)).
+Faults are injected by name with `+printer_fault=<name>` from cycle
+`+printer_fault_at=<n>`: `hotend_heater_open`, `hotend_runaway`, `tc0_open`,
+`tc1_drift`, `bed_ntc_open`, `bed_ntc_short`, `x_endstop_wire`, `x_skip`
+(lost steps on motor A: a layer shift) and `under_extrusion` (a thinner
+bead). `+printer_trace=<file>` writes position, temperatures and heater duty
+as CSV.
+
+```bash
+bash util/build_sw.sh && bash util/build_printer_sim.sh
+bash util/run_printer_sil.sh                                   # about 40 s
+bash util/run_printer_sil.sh "" +printer_fault=tc0_open +printer_fault_at=3000000
+```
+
+`sw/c/tests/printer_sil` homes Z, X and Y on the hardware endstop stop (X
+and Y in the motion block's CoreXY mode), heats the hot end, bed and chamber
+to 200, 60 and 35 °C under PI control and holds them within 3 °C, prints a
+2 mm L with extrusion, then captures the layer with the LED ring on and
+checks there is bead at the L and nowhere else. The script passes when the
+firmware reports `PRINTER_SIL: PASS` and the model agrees: X and Y within
+0.05 mm of 2 mm (they home one step past the endstop), Z 0.2 mm, and no
+crash, lost step, cold extrusion or SPI timing error. CI runs it.
+
+Writing the test found four faults that the printer would have shown: the
+8-bit PWM wraps a duty of 256 to 0, so "full on" was off (see `pwm.h`); MAX6675
+reads on a fixed 4 Hz schedule could keep landing inside a conversion and
+return the same stale value while the heater ran away; the PI integral
+switched off too early and the hot end settled 16 °C short; and the motion
+block's endstops stopped only their own motor, which is wrong for X and Y on
+a CoreXY frame (the CoreXY mode fixes it). Temperatures in the model are
+time-scaled, so it checks the control logic, not the heater gains.
+
+Of the faults, `tc0_open` and the other sensor faults are caught by the
+firmware, which turns the heaters off; `under_extrusion` is caught by the
+camera check (8 bead pixels at the L instead of 24). `x_skip` is not: the
+steppers run open loop, so the firmware cannot see lost steps, and a 0.2 mm
+shift on a 2 mm test print stays inside the camera check. The script fails
+that run on the model's position. Catching layer shifts is the job of the
+inspection model and FDIR, on the layers that follow.
 
 ## Program reload
 
