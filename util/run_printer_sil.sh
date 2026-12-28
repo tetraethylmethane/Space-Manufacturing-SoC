@@ -2,6 +2,8 @@
 # Run the software-in-the-loop test (sw/c/tests/printer_sil) against the
 # printer plant model, and check both what the firmware reports and what the
 # model says the printer did.
+# The camera check there images the L with the head over it, so the model's
+# carriage is left out of the image (+printer_head_mm=0).
 # Usage: run_printer_sil.sh [simulator] [extra plusargs...]
 #   default simulator: the sim_printer build in ~/space-am-soc-printer
 #   e.g. run_printer_sil.sh "" +printer_fault=tc0_open
@@ -16,7 +18,7 @@ elf="$repo/sw/c/build/tests/printer_sil"
 run="$HOME/space-am-soc-printer/run"
 mkdir -p "$run" && cd "$run" && rm -f ./*.log printer_trace.csv
 timeout 1800 "$sim" --meminit=ram,"$elf" +printer_speedup=5000 \
-  +printer_trace=printer_trace.csv "$@" > sim_stdout.txt 2>&1
+  +printer_head_mm=0 +printer_trace=printer_trace.csv "$@" > sim_stdout.txt 2>&1
 cat ibex_demo_system.log
 grep "^printer:" sim_stdout.txt
 ok=1

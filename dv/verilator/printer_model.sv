@@ -44,7 +44,14 @@
 // bead (1/93 mm of 1.75 mm filament as a 0.4 x 0.2 mm bead), and every A or
 // B step with credit left lays a 0.4 mm bright line at the nozzle and uses
 // the distance moved. Without the LED ring (PWM channel 15) the image is a
-// quarter as bright. The camera model reads it through cam_x_i, cam_y_i.
+// quarter as bright. The carriage hides a square of 2 x +printer_head_mm
+// (default 15 mm) around the nozzle, so the head must be parked out of view
+// for a capture. The camera model reads it through cam_x_i, cam_y_i.
+//
+// +printer_motion_speedup=<n> (default 1) lets a motor follow n times its
+// real step rate before it stalls, for firmware that runs its moves n times
+// faster in simulation, as with the thermal speedup. Motion itself is not
+// rescaled.
 //
 // +printer_trace=<file> writes a CSV line every +printer_log=<clocks>
 // (default 250,000). A summary is printed when the simulation ends.
@@ -99,6 +106,9 @@ module printer_model #(
   real   speedup = 1000.0;
   real   x0 = 2.0, y0 = 2.0, z0 = 0.3;
   real   cam_x0 = 0.0, cam_y0 = 0.0;
+  real   head_mm = 15.0;
+  int    motion_speedup = 1;
+  longint stall_clocks = longint'(StallClocks);
   string fault = "";
   longint fault_at = 0;
   int    trace_fd = 0;
@@ -114,6 +124,11 @@ module printer_model #(
     if ($value$plusargs("printer_z0=%f", r)) z0 = r;
     if ($value$plusargs("printer_cam_x0=%f", r)) cam_x0 = r;
     if ($value$plusargs("printer_cam_y0=%f", r)) cam_y0 = r;
+    if ($value$plusargs("printer_head_mm=%f", r)) head_mm = r;
+    if ($value$plusargs("printer_motion_speedup=%d", n)) begin
+      motion_speedup = int'(n);
+      stall_clocks = longint'(ClkHz / (StallRate * real'(n)));
+    end
     if ($value$plusargs("printer_fault=%s", s)) fault = s;
     if ($value$plusargs("printer_fault_at=%d", n)) fault_at = n;
     if ($value$plusargs("printer_log=%d", n)) log_clocks = n;
@@ -122,8 +137,8 @@ module printer_model #(
       $fwrite(trace_fd, "cycle,plant_s,x_mm,y_mm,z_mm,e_mm,t_hot,t_bed,t_ch,");
       $fwrite(trace_fd, "duty_hot,duty_bed,duty_ch,endstops\n");
     end
-    $display("printer: model on, speedup %0.0f, start X %0.2f Y %0.2f Z %0.2f mm%s%s",
-             speedup, x0, y0, z0, fault == "" ? "" : ", fault ", fault);
+    $display("printer: model on, speedup %0.0f, motion speedup %0d, start X %0.2f Y %0.2f Z %0.2f mm%s%s",
+             speedup, motion_speedup, x0, y0, z0, fault == "" ? "" : ", fault ", fault);
   end
 
   // The plant has no reset: a SoC reset does not move the carriage or cool
@@ -179,7 +194,7 @@ module printer_model #(
       if (step_i[i] && !step_q[i]) begin
         if (!en_i[i]) begin
           ignored_steps <= ignored_steps + 1;
-        end else if (cycle - last_step[i] < longint'(StallClocks)) begin
+        end else if (cycle - last_step[i] < stall_clocks) begin
           stalls <= stalls + 1;
         end else if (i == 0 && fault_on("x_skip") && (a_steps % 10) == 9) begin
           skipped <= skipped + 1;
@@ -339,10 +354,17 @@ module printer_model #(
     end
   endtask
 
+  // The carriage, seen from above, hides a square of 2 x head_mm around the
+  // nozzle, so the firmware must park it out of view before a capture.
+  real cam_bx, cam_by;
   always_comb begin
     cam_pix_o = 8'h00;
+    cam_bx = cam_x0 + (real'(cam_x_i) + 0.5) / PxPerMm;
+    cam_by = cam_y0 + (real'(cam_y_i) + 0.5) / PxPerMm;
     if (cam_x_i >= 0 && cam_x_i < CamW && cam_y_i >= 0 && cam_y_i < CamH) begin
       cam_pix_o = led_i ? image[cam_y_i * CamW + cam_x_i] : image[cam_y_i * CamW + cam_x_i] >> 2;
+      if (cam_bx > x_mm - head_mm && cam_bx < x_mm + head_mm &&
+          cam_by > y_mm - head_mm && cam_by < y_mm + head_mm) cam_pix_o = 8'd15;
     end
   end
 

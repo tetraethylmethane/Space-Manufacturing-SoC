@@ -7,7 +7,10 @@ name: CI
 # - the inspection networks' C kernels against their integer reference on
 #   the host (util/inspect_ref.py check), which must match bit for bit;
 # - the printer software-in-the-loop test (sw/c/tests/printer_sil) against the
-#   printer plant model, which must home, heat and print (util/run_printer_sil.sh).
+#   printer plant model, which must home, heat and print (util/run_printer_sil.sh);
+# - the G-code parser's host test, and the printer firmware (sw/c/printer) on
+#   a four-layer job against the printer model, which must print and pass
+#   every layer inspection (util/run_printer_job.sh).
 
 on:
   push:
@@ -115,6 +118,11 @@ jobs:
       - name: Install Python packages
         run: pip install --user --break-system-packages -r python-requirements.txt
 
+      - name: Test the G-code parser on the host
+        run: |
+          gcc -Wall -Werror -I sw/c/printer sw/c/printer/gcode.c sw/c/printer/test/gcode_test.c -o gcode_test
+          ./gcode_test
+
       - name: Build firmware
         run: bash util/build_sw.sh
 
@@ -123,3 +131,6 @@ jobs:
 
       - name: Run the printer software-in-the-loop test
         run: bash util/run_printer_sil.sh
+
+      - name: Run the printer firmware on its job against the printer model
+        run: bash util/run_printer_job.sh

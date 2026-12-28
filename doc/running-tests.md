@@ -319,6 +319,39 @@ turns the heaters off. The fault names are listed in `doc/testing.md`, under
 *Printer in the loop*. The trace of each run (position, temperatures, heater
 duty) is in `~/space-am-soc-printer/run/printer_trace.csv`.
 
+### 3.11 Printer firmware on a print job (about 8 minutes)
+
+The real firmware (`sw/c/printer`) runs a four-layer job
+(`sw/c/printer/jobs/sil_job.gcode`) against the same printer model, with the
+host link replaced by the compiled-in job. It uses the simulator from 3.10.
+
+```bash
+bash util/build_sw.sh
+bash util/run_printer_job.sh
+```
+
+It ends with `run_printer_job: PASS`. The log shows each job line (`> G1 ...`),
+the firmware's answer (`ok` or `error: ...`) and its telemetry. Check the four
+`L` records: one per layer, each `good,continue`, with the coverage near
+100 % and no stray pixels. The model's lines at the end say where the
+printer really is.
+
+With a printer fault the script prints what the firmware did instead of
+checking a clean print, for example:
+
+```bash
+bash util/run_printer_job.sh "" +printer_fault=under_extrusion
+bash util/run_printer_job.sh "" +printer_fault=x_skip +printer_fault_at=20000000
+```
+
+The expected reactions are in `doc/testing.md`, under *Printer firmware*.
+
+The G-code parser also has a host test, which takes a second:
+
+```bash
+gcc -Wall -Werror -I sw/c/printer sw/c/printer/gcode.c sw/c/printer/test/gcode_test.c && ./a.out
+```
+
 ---
 
 ## 4. Recording the results

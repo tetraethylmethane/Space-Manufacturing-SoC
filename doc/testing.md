@@ -208,11 +208,11 @@ and XADC inputs; the `sim` target and its loopbacks are unchanged.
 
 | Part | Model |
 |---|---|
-| Motion | CoreXY (A = X + Y, B = X − Y), 80 steps/mm on A and B, 400 on Z, 93 on E. Endstops at X, Y and Z 0. Counts crashes (2 mm past an endstop, or outside the build volume), steps faster than a motor can follow (lost), steps while a driver is disabled, and extrusion below 170 °C |
+| Motion | CoreXY (A = X + Y, B = X − Y), 80 steps/mm on A and B, 400 on Z, 93 on E. Endstops at X, Y and Z 0. Counts crashes (2 mm past an endstop, or outside the build volume), steps faster than a motor can follow (lost), steps while a driver is disabled, and extrusion below 170 °C. `+printer_motion_speedup=<n>` raises the stall rate n times, for firmware that runs its moves n times faster |
 | Heaters | One thermal node each for the hot end (40 W), bed (100 W) and chamber walls (80 W), driven by the heater pins' duty. Thermal time runs `+printer_speedup` times faster than the clock, so a heat-up takes milliseconds of simulated time; firmware run against it divides its PWM period and control intervals by the same factor |
 | Thermocouples | Two MAX6675 on SPI CS0 and CS1, with the real word format, the 0.22 s conversion (a read during it restarts it and returns the old value) and the 100 ns SCK timing checked |
 | Thermistors | 100 k NTC, B 3950, in a 4.7 k divider from 1.0 V, on VAUX0 (bed) and VAUX8 (chamber) |
-| Camera | A top-down 320 × 240 image at 4 px/mm, through the OV7670 model: dark bed, and a 0.4 mm bright bead laid wherever the nozzle moves with extruder steps behind it. Dim unless the LED ring (PWM 15) is on |
+| Camera | A top-down 320 × 240 image at 4 px/mm, through the OV7670 model: dark bed, and a 0.4 mm bright bead laid wherever the nozzle moves with extruder steps behind it. Dim unless the LED ring (PWM 15) is on. The carriage hides a 30 mm square around the nozzle (`+printer_head_mm`, half the side, default 15; `printer_sil` sets 0), so firmware must park it before a capture |
 
 The values are the targets of [chip-printer-spec.md](chip-printer-spec.md),
 to be replaced by the measured ones ([printer-checklist.md](printer-checklist.md)).
@@ -253,7 +253,48 @@ camera check (8 bead pixels at the L instead of 24). `x_skip` is not: the
 steppers run open loop, so the firmware cannot see lost steps, and a 0.2 mm
 shift on a 2 mm test print stays inside the camera check. The script fails
 that run on the model's position. Catching layer shifts is the job of the
-inspection model and FDIR, on the layers that follow.
+layer inspection, on the layers that follow: the printer firmware (below)
+does.
+
+## Printer firmware
+
+`sw/c/printer` is the printer firmware (see
+[chip-printer-spec.md](chip-printer-spec.md), section 4.1). Built as
+`printer_job_sil`, it runs the four-layer job in
+`sw/c/printer/jobs/sil_job.gcode` against the printer model, answering each
+line as it would the host, with the moves run ten times faster
+(`+printer_motion_speedup=10`).
+
+```bash
+bash util/build_sw.sh && bash util/build_printer_sim.sh
+bash util/run_printer_job.sh                                   # about 8 minutes
+bash util/run_printer_job.sh "" +printer_fault=under_extrusion
+```
+
+The clean run passes when every layer is inspected and judged good, no `F`
+record or `error` answer appears, and the model puts the head where the job
+left it with nothing lost. CI runs it, with the parser's host test
+(`sw/c/printer/test/gcode_test.c`).
+
+Results (28 Dec 2026):
+
+| Run | What the firmware did |
+|---|---|
+| Clean | Four layers parked, captured and judged good: 101–102 % of the expected bead pixels on the path, none elsewhere. 68 M cycles. Longest time between two runs of the control loops: 33,081 cycles (0.66 ms), against the heater watchdog's 1 s |
+| `hotend_heater_open` | Heating without a rise for 30 plant s: `heat_stalled`, every heater off, motion aborted, halted; every later line answered `error: halted` |
+| `under_extrusion` | 50 % coverage on every layer: flow raised to 110, 120, 130 %, then paused on the fourth defective layer with the head parked (`layer_defect`) |
+| `x_skip` from cycle 20 M | Layer 0 good; layers 1 and 2 judged a shift and X and Y re-homed; layer 3 judged good. Its bead fell exactly on layer 2's misplaced bead, which the check had already accepted as material on the bed, and a top-down image cannot tell one layer from another stacked on it. Needs the height or edge cues of the networks or the outline registration (model-architecture.md, section 7) |
+
+Running the firmware found two more faults. The heater watchdog in
+simulation had been scaled by the thermal speedup to 10,000 clocks, shorter
+than a burst of telemetry, so the firmware halted itself; it is now 2 ms of
+clock in simulation (1 s on the board). And the motion block's CoreXY rule
+compared the signed coordinate with an unsigned tolerance, so a homing whose
+endstop triggered at coordinate 0 ran straight through it: `x_skip`'s second
+re-home drove Y 62 mm past its endstop. The compare is now signed, and
+`tb_motion` homes across 0. The classical check also first judged material it
+had already reported again on every later layer; it now adds it to the
+material known to be on the bed.
 
 ## Program reload
 
