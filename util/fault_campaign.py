@@ -29,6 +29,9 @@ the RAM keeps whatever the fault left there.
 Usage (WSL):
   util/fault_campaign.py --sim ~/space-am-soc-fi0/sim_fi-verilator/Vtop_verilator \
       --label C0 --runs 200 --out fi_C0.csv
+The printer firmware (sw/c/printer, target printer_fi) runs the same way on
+the sim_fi_printer model, with the model's plusargs in --plusargs;
+util/run_printer_fi.sh does that.
 Targets: rf (register file), instr (ID-stage instruction register), pc (ID-stage
 PC), ram (the workload's data arrays, --ram-symbols), iram (instruction RAM
 words holding the symbols matched by --iram-symbols, such as the inspection
@@ -50,7 +53,7 @@ ELF = os.path.join(REPO, 'sw/c/build/tests/fi_workload')
 TARGETS = {'rf': 1, 'instr': 2, 'pc': 3, 'ram': 4, 'iram': 5}
 OUTCOMES = ['masked', 'benign', 'corrected', 'sdc', 'detected', 'alert', 'watchdog', 'trap',
             'garbled', 'hang']
-IMAGE = []  # plusargs for the flash image, set in main()
+IMAGE = []  # simulator plusargs: the flash image and --plusargs, set in main()
 RAM_BASE = 0x20000  # data RAM, where .data and .bss are; target 4 flips its words
 GOLDEN_VERDICT = []  # the golden run's FI: VERDICT, for the inspection workloads
 
@@ -143,6 +146,8 @@ def symbol_words(elf, pattern, base):
         f = line.split()
         if len(f) == 4 and re.fullmatch(pattern, f[3]):
             addr, size = int(f[0], 16), int(f[1], 16)
+            if not base <= addr < base + 0x20000:
+                continue  # in the other RAM (a function, for --ram-symbols '.*')
             words += range((addr - base) // 4, (addr - base + size) // 4)
     if not words:
         sys.exit(f'no symbols matching {pattern} in {elf}')
@@ -170,6 +175,9 @@ def main():
     ap.add_argument('--seed', type=int, default=1)
     ap.add_argument('--jobs', type=int, default=max(1, (os.cpu_count() or 2) - 1))
     ap.add_argument('--out', required=True)
+    ap.add_argument('--plusargs', default='',
+                    help='more simulator arguments, space-separated (for the printer model: '
+                         '+printer_speedup=5000 and the like)')
     ap.add_argument('--no-image', action='store_true', help='no program image in flash')
     ap.add_argument('--recheck', action='store_true',
                     help='rerun only the rows of --out that ended detected but unrecovered, or hung, '
@@ -180,6 +188,7 @@ def main():
     args = ap.parse_args()
     args.elf = os.path.abspath(args.elf)  # each run is in its own directory
 
+    IMAGE.extend(args.plusargs.split())
     if not args.no_image:
         d = tempfile.mkdtemp(prefix='fi_img_')
         n = subprocess.run([sys.executable, os.path.join(REPO, 'util/make_flash_image.py'), args.elf,

@@ -78,7 +78,10 @@ module tb_cam;
     .href_o      (href),
     .vsync_o     (vsync),
     .d_o         (d),
-    .frame_o     (cam_frame)
+    .frame_o     (cam_frame),
+    .pix_i       (8'h00),
+    .pix_x_o     ( ),
+    .pix_y_o     ( )
   );
 
   // The frame being captured: the model's frame number when capture starts

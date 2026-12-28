@@ -1,0 +1,39 @@
+# Printer firmware. `printer` runs on the board and takes the job from the
+# host over the UART. `printer_job_sil` runs the job in jobs/sil_job.gcode
+# against the printer model (util/run_printer_job.sh); `printer_fi` runs
+# jobs/fi_job.gcode for the fault campaign (util/fault_campaign.py).
+set(PRINTER_SRCS main.c gcode.c thermal.c planner.c layer.c fdir.c telemetry.c)
+
+option(PRINTER_CLASSIFIER
+       "Run the inspection networks at every layer change, besides the classical check" OFF)
+
+add_executable(printer ${PRINTER_SRCS})
+target_link_libraries(printer common)
+if(PRINTER_CLASSIFIER)
+  target_link_libraries(printer inspect)
+  target_compile_definitions(printer PRIVATE PRINTER_CLASSIFIER)
+endif()
+
+# A job compiled in as a string: <dir>/sil_job.h from <gcode>.
+function(printer_job gcode dir)
+  set(src "${CMAKE_CURRENT_SOURCE_DIR}/jobs/${gcode}")
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${src}")
+  file(READ "${src}" JOB)
+  string(REPLACE "\\" "\\\\" JOB "${JOB}")
+  string(REPLACE "\"" "\\\"" JOB "${JOB}")
+  string(REPLACE "\n" "\\n\"\n    \"" JOB "${JOB}")
+  file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/${dir}/sil_job.h"
+       "// Generated from jobs/${gcode} by CMakeLists.txt.\nstatic const char sil_job[] =\n    \"${JOB}\";\n")
+endfunction()
+printer_job(sil_job.gcode sil)
+printer_job(fi_job.gcode fi)
+
+add_executable(printer_job_sil ${PRINTER_SRCS})
+target_link_libraries(printer_job_sil common_simout)
+target_compile_definitions(printer_job_sil PRIVATE PRINTER_SIL)
+target_include_directories(printer_job_sil PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/sil")
+
+add_executable(printer_fi ${PRINTER_SRCS})
+target_link_libraries(printer_fi common_simout)
+target_compile_definitions(printer_fi PRIVATE PRINTER_SIL PRINTER_FI)
+target_include_directories(printer_fi PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/fi")

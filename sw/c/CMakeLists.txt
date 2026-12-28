@@ -25,6 +25,7 @@ endif()
 
 add_subdirectory(common)
 add_subdirectory(inspect)
+add_subdirectory(printer)
 add_subdirectory(demo)
 add_subdirectory(blank)
 add_subdirectory(tests)

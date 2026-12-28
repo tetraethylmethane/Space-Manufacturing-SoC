@@ -39,3 +39,8 @@ target_link_libraries(fi_inspect common_simout inspect)
 add_executable(fi_inspect_hooks fi_inspect/main.c)
 target_link_libraries(fi_inspect_hooks common_simout inspect)
 target_compile_definitions(fi_inspect_hooks PRIVATE FI_HOOKS)
+
+# Software in the loop against the printer plant model (sim_printer target,
+# util/run_printer_sil.sh).
+add_executable(printer_sil printer_sil/main.c)
+target_link_libraries(printer_sil common_simout)

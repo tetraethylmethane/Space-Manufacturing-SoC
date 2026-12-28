@@ -54,8 +54,11 @@ What the hardware guarantees:
 - Moves are queued as segments (count, first interval, interval change per
   step), so speed and linear acceleration are exact to the 20 ns clock.
   Channels queued together start on the same clock.
-- An endstop stops its channel in hardware and empties its queue, without
-  firmware. Moving away from a triggered endstop is allowed.
+- An endstop stops its axis in hardware and empties its queue, without
+  firmware. Moving away from a triggered endstop is allowed. With the motion
+  block in CoreXY mode (MODE bit 0), the X and Y endstops each stop both
+  motors A and B, on the first step that takes X or Y past where the endstop
+  triggered; a move along the wall is allowed.
 
 Mechanics (target):
 
@@ -167,11 +170,50 @@ before the host sends the next, so the host never overruns the chip.
 | `M141 S` | Chamber target °C |
 | `M84` | Disable drivers |
 | `M112` | Emergency stop: abort all motion, all heaters off |
+| `M24` | Resume a print paused by the layer inspection (section 5) |
 | `M114` | Report position |
 | `M105` | Report temperatures |
 
 Anything else is answered `error: unsupported`. Layer changes are taken from
-`;LAYER:n` comments, which trigger the once-per-layer inspection.
+`;LAYER:n` comments, which trigger the once-per-layer inspection of the layer
+that just ended; `;END` or `;LAYER:END` marks the end of the last layer, so
+it is inspected too. The firmware that implements this is `sw/c/printer`
+(section 4.1).
+
+### 4.1 Firmware
+
+`sw/c/printer` implements sections 4–6. It runs as one cooperative loop: every
+wait (for a move, a temperature, a camera frame, the next line) calls the
+control loops, which kick the heater watchdog, and kicks the system watchdog.
+Nothing runs from an interrupt, so a stuck loop stops the kicks (section 5).
+
+| Module | Does |
+|---|---|
+| `gcode.c` | Parses one line into a command; host-tested (`test/gcode_test.c`) |
+| `planner.c` | Millimetres to motor steps through CoreXY; soft limits; feed and step-rate limits; homing (fast, back off 2 mm, slow); park and unpark. One move at a time on a trapezoidal speed profile (1000 mm/s² in X and Y, 200 in Z, from 10 mm/s), fed to the motion queues in 2 ms slices with every axis in step; no look-ahead yet, so every move starts and ends slow |
+| `thermal.c` | Thermocouples at 4 Hz, thermistors at 1 Hz, PI with anti-windup, the firmware checks of section 5, T and E records |
+| `layer.c` | The layer change: lift and park clear of the camera, capture with the LED ring, classical check against the path from the G-code, decide, L record, return |
+| `fdir.c` | Fault reactions and F records: a safety fault turns every heater off, aborts motion and halts; a print fault pauses with the head parked |
+| `telemetry.c` | Record formatting and time since reset |
+
+Layer decision: good continues; under- and over-extrusion change the flow by
+10 % for the next layer (70–130 %); a layer shift re-homes X and Y; stringing
+has no correction and continues. A defect in MAX_RETRIES (3) layers in a row
+pauses the print. With the networks built in (`PRINTER_CLASSIFIER`), the
+firmware acts only when the classifier and the classical check agree, runs
+the networks once more if they do not, and pauses if they still disagree.
+Until the networks are trained, the classical check acts alone.
+
+The classical check here is the first part of the one in
+[model-architecture.md](model-architecture.md), section 7: it measures how
+much of this layer's path is covered with bead, and finds bright material away
+from every path printed so far; if that material fits this layer's path
+moved by up to 6 mm, it is a layer shift. It also keeps a 1 mm map of how
+high the part stands, read from the brightness (a taller stack is lit more):
+when under half of this layer's path rose but cells beside it did, the layer
+was laid on a shifted one and is a layer shift too, even if it lines up with
+the layer below. Warping and the line-texture
+measures are not done yet.
 
 ## 5. Safety envelope
 
@@ -198,9 +240,9 @@ time in milliseconds since reset, so logs from different runs line up.
 |---|---|---|
 | `T` | hot end °C, bed °C, chamber °C, die °C | 1 Hz |
 | `P` | A, B, Z, E positions in steps | on each move end |
-| `L` | layer number, classifier class, confidence, classical-check verdict, action | once per layer |
+| `L` | layer number, classifier class, confidence, classical-check verdict, action, then the classical check's coverage (%), stray pixel count and the share of the path that rose (%) | once per layer |
 | `F` | fault code, detail | when it happens |
-| `E` | the eight error counters (`0x1001_0000`), then the system watchdog's RESETS and CAUSE | 1 Hz |
+| `E` | the 15 error counters (`0x1001_0000`), then the system watchdog's RESETS and CAUSE | 1 Hz |
 
 Example: `T,123450,215.5,90.0,60.2,41`
 
@@ -311,9 +353,10 @@ on. The watchdog (WP2) will drive all four low.
 
 The HX711 is read by firmware through GPIO (SCK is output bit 16, DOUT input
 bit 19). Endstops X, Y and Z feed motion channels 0, 1 and 2. On CoreXY an X
-or Y move turns both motors, so for homing X and Y the firmware turns off
-stop-on-endstop for channels 0 and 1, watches the ENDSTOP register and
-aborts; the hardware stop applies as is to Z.
+or Y move turns both motors, so the firmware sets the motion block's CoreXY
+mode, in which the X and Y endstops stop both motors; the hardware stop
+applies as is to Z. (Before 26 Dec 2026 the block stopped only the endstop's
+own channel, and the firmware had to home X and Y by polling.)
 
 ## 9. Change log
 
@@ -326,3 +369,5 @@ aborts; the hardware stop applies as is to Z.
 | 21 Nov 2026 | Camera pins added to the board pin file; the camera block and the QSPI weight streamer built. |
 | 21 Nov 2026 | Thermal interlock, system watchdog and error counters added to the safety envelope. Values to confirm on the machine listed in [printer-checklist.md](printer-checklist.md). |
 | 23 Dec 2026 | Section 3.1: camera resolution and windowed capture, with target values for the camera's mount, view, focus and lighting; open item 9. |
+| 26 Dec 2026 | Section 2.1 and 8: the motion block's CoreXY mode stops both motors on the X and Y endstops; the firmware no longer homes X and Y by polling. |
+| 28 Dec 2026 | Section 4: `M24` (resume) and the `;END` marker; section 4.1, the printer firmware; section 6: the L record's two classical-check fields, and the E record carries all 15 error counters. Motion: the CoreXY endstop compare made signed (homing that triggered at coordinate 0 ran through the endstop). Later the same day: section 4.1, acceleration in the planner and the height map in the layer check; section 6, the L record's third field. |
