@@ -149,11 +149,16 @@ module motion #(
   // clocks apart) are allowed. Each attempt to drive further in stops one
   // step past where the last one stopped. The clock after a POSITION write is
   // skipped, because the coordinate jumps then.
+  // XyTol as a signed value: an unsigned operand would make the compare
+  // below unsigned, and a coordinate crossing 0 past a trigger point at or
+  // above 0 would then never count as over.
+  localparam logic signed [32:0] XyTolS = 33'(XyTol);
+
   for (genvar c = 0; c < 2; c++) begin : g_xy_over
     assign xy_deeper[c] = cfg[c][3] ? (xy_now[c] > xy_ext_q[c]) : (xy_now[c] < xy_ext_q[c]);
     assign xy_over[c]   = corexy_q && cfg[c][1] && es_in[c] && !pos_wr_q && xy_deeper[c] &&
-                          (cfg[c][3] ? (xy_now[c] > xy_lim_q[c] + 33'(XyTol))
-                                     : (xy_now[c] < xy_lim_q[c] - 33'(XyTol)));
+                          (cfg[c][3] ? (xy_now[c] > xy_lim_q[c] + XyTolS)
+                                     : (xy_now[c] < xy_lim_q[c] - XyTolS));
   end
   assign xy_stop = |xy_over;
 

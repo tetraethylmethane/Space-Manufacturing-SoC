@@ -347,6 +347,27 @@ module tb_motion;
     bus_read(areg(1, 'h0C), r);
     check(r[3] && !r[0], $sformatf("Y homing: axis 1 STATUS %h", r));
     endstop[1] = 1'b0;
+
+    // Homing Y with the trigger at Y = 0: the coordinate then goes negative
+    // from a non-negative trigger point, which an unsigned compare misses
+    // (found by the printer firmware re-homing after a skipped step).
+    bus_write(CTRL, 0);
+    for (int a = 0; a < 2; a++) bus_write(areg(a, 'h0C), 32'h8);
+    bus_write(areg(0, 'h10), 5);           // A = 5
+    bus_write(areg(1, 'h10), 32'hFFFF_FFFB);  // B = -5: Y = 10
+    clear_log();
+    push(0, 300, 0, 1000, 0);
+    push(1, 300, 0, 1000, 1);
+    bus_write(CTRL, 1);
+    repeat (300 * 5 + 150) @(negedge clk);  // five steps each: Y = 0
+    endstop[1] = 1'b1;
+    repeat (3000) @(negedge clk);
+    check(rises[0].size() == rises[1].size() && rises[0].size() <= 5 + 2,
+          $sformatf("Y homing across 0: %0d and %0d steps", rises[0].size(), rises[1].size()));
+    bus_read(areg(1, 'h0C), r);
+    check(r[3] && !r[0], $sformatf("Y homing across 0: axis 1 STATUS %h", r));
+    bus_write(CTRL, 0);
+    endstop[1] = 1'b0;
     for (int a = 0; a < 2; a++) begin
       bus_write(areg(a, 'h0C), 32'h8);
       bus_write(areg(a, 'h14), 0);
