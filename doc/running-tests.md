@@ -333,7 +333,7 @@ bash util/run_printer_job.sh
 It ends with `run_printer_job: PASS`. The log shows each job line (`> G1 ...`),
 the firmware's answer (`ok` or `error: ...`) and its telemetry. Check the four
 `L` records: one per layer, each `good,continue`, with the coverage near
-100 % and no stray pixels. The model's lines at the end say where the
+100 %, no stray pixels and 100 % of the path risen. The model's lines at the end say where the
 printer really is.
 
 With a printer fault the script prints what the firmware did instead of
@@ -341,7 +341,7 @@ checking a clean print, for example:
 
 ```bash
 bash util/run_printer_job.sh "" +printer_fault=under_extrusion
-bash util/run_printer_job.sh "" +printer_fault=x_skip +printer_fault_at=20000000
+bash util/run_printer_job.sh "" +printer_fault=x_skip +printer_fault_at=11000000
 ```
 
 The expected reactions are in `doc/testing.md`, under *Printer firmware*.
@@ -351,6 +351,41 @@ The G-code parser also has a host test, which takes a second:
 ```bash
 gcc -Wall -Werror -I sw/c/printer sw/c/printer/gcode.c sw/c/printer/test/gcode_test.c && ./a.out
 ```
+
+### 3.12 Sending a job to the real printer
+
+On the board, the firmware (`printer` image, built by `util/build_sw.sh`)
+takes the job from the laptop over the UART. `util/printer_host.py` sends a
+G-code file one line at a time, waiting for each `ok`, and logs the
+telemetry. It needs pyserial (`pip install pyserial`). Close PuTTY first:
+only one program can hold the COM port.
+
+```bash
+python util/printer_host.py COM5 sw/c/printer/jobs/sil_job.gcode
+```
+
+Press reset on the board when it says so; it waits for the firmware's `start`
+line. It prints each layer's verdict and any fault as they come, and writes
+`session.log` (every line both ways) and one CSV per record type (`T.csv`,
+`L.csv`, `F.csv`, ...) to `logs/<job>-<time>/`.
+
+| What happens | What the host does |
+|---|---|
+| The inspection pauses the print | Asks: resume (`M24`) or stop (`M112`); `--on-pause resume` or `stop` answers without asking |
+| Any other `error:` answer | Stops the job and sends `M112` (`--keep-going` carries on, except after `halted`) |
+| Nothing from the chip for 10 s (`--silence`) | Stops: the T record comes every second, so the chip is not running |
+| Ctrl-C | Sends `M112`. The firmware reads it after the line it is on, which can be a long move or a heat-up: the stop button on the printer is the immediate stop |
+
+Its own test runs against a stand-in for the firmware, in a second:
+
+```bash
+python util/test_printer_host.py
+```
+
+For the first print, check homing and motion alone first, with a job that
+has no heater commands and no `E` words (the firmware refuses to extrude
+cold, so a cold job with `E` moves stops at the first one). Then add the
+bed, then the hot end.
 
 ---
 

@@ -9,6 +9,12 @@
 // Built with PRINTER_SIL, it runs the job compiled in from
 // jobs/sil_job.gcode instead, echoes each line as "> line", prints a summary
 // and halts the simulator (util/run_printer_job.sh).
+//
+// Built with PRINTER_FI as well, it runs jobs/fi_job.gcode for the fault
+// campaign (util/fault_campaign.py) and prints that script's FI lines: the
+// reset cause, exceptions (then a reset), detections, and at the end a
+// RESULT signature over what the print did (positions, verdicts, flow,
+// state), with the error counters.
 #include <stdint.h>
 
 #include "config.h"
@@ -26,6 +32,64 @@
 
 #ifdef PRINTER_SIL
 #include "sil_job.h"
+#endif
+
+#ifdef PRINTER_FI
+// The campaign's watchdog: ten times the longest wait between services.
+#define WDT_TIMEOUT 400000
+
+void fi_trap(void) __attribute__((interrupt));
+
+void fi_trap(void) {
+  puts("FI: TRAP ");
+  puthex(get_mcause());
+  putchar('\n');
+  syswdt_reset(SYSWDT_BASE);
+}
+
+static uint32_t crc32(uint32_t crc, uint32_t w) {
+  crc ^= w;
+  for (int k = 0; k < 32; k++) crc = (crc >> 1) ^ (0xEDB88320u & -(crc & 1));
+  return crc;
+}
+
+// The end of a campaign run, as fi_workload prints it.
+static void fi_result(void) {
+  uint32_t sig = 0xFFFFFFFFu;
+  for (int a = 0; a < 4; a++) sig = crc32(sig, (uint32_t)planner_pos(a));
+  sig = crc32(sig, (uint32_t)fdir_state);
+  sig = crc32(sig, layer_inspected());
+  sig = crc32(sig, layer_defects());
+  sig = crc32(sig, layer_verdicts());
+  sig = crc32(sig, (uint32_t)planner_flow());
+  // A safe point: if a core was outvoted, reset now rather than at the
+  // system watchdog's resync deadline.
+  if (syswdt_resync_pending(SYSWDT_BASE)) {
+    puts("FI: RESYNC\n");
+    syswdt_reset(SYSWDT_BASE);
+  }
+  puts("FI: RESULT ");
+  puthex(sig);
+  puts(" ALERTS ");
+  puthex(errcnt_read(FDIR_BASE, ERRCNT_ALERT_MINOR));
+  putchar(' ');
+  puthex(errcnt_read(FDIR_BASE, ERRCNT_ALERT_MAJOR));
+  putchar(' ');
+  puthex(errcnt_read(FDIR_BASE, ERRCNT_ALERT_BUS));
+  putchar(' ');
+  puthex(errcnt_read(FDIR_BASE, ERRCNT_BUS_ERROR));
+  for (int n = ERRCNT_ECC_CORRECTED; n <= ERRCNT_RELOAD; n++) {
+    putchar(' ');
+    puthex(errcnt_read(FDIR_BASE, n));
+  }
+  for (int n = ERRCNT_DRAM_CORRECTED; n <= ERRCNT_DRAM_UNCORRECTABLE; n++) {
+    putchar(' ');
+    puthex(errcnt_read(FDIR_BASE, n));
+  }
+  putchar('\n');
+}
+#else
+#define WDT_TIMEOUT (2 * SYSCLK_FREQ)
 #endif
 
 #ifdef PRINTER_SIL
@@ -287,9 +351,18 @@ static void handle(const char *text) {
 
 int main(void) {
   // Start-up: report why the last reset happened (spec 5), then arm the
-  // system watchdog (2 s).
+  // system watchdog (2 s; 400k cycles for the fault campaign).
   uint32_t cause = syswdt_cause(SYSWDT_BASE);
-  syswdt_start(SYSWDT_BASE, 2 * SYSCLK_FREQ);
+#ifdef PRINTER_FI
+  if (cause != SYSWDT_CAUSE_NONE) {
+    puts("FI: RESET ");
+    puthex(cause);
+    putchar('\n');
+  }
+  install_exception_handler(0, &fi_trap);
+#endif
+  syswdt_start(SYSWDT_BASE, WDT_TIMEOUT);  // ignored if already enabled
+  syswdt_kick(SYSWDT_BASE);
   thermal_init();
   planner_init();
   layer_init();
@@ -317,9 +390,14 @@ int main(void) {
   out_int(planner_flow());
   puts("%, longest wait between services ");
   out_int((int32_t)longest_gap);
-  puts(" cycles\n");
+  puts(" cycles, planner underruns ");
+  out_int((int32_t)planner_underruns());
+  puts("\n");
   thermal_shutdown();
   planner_disable();
+#ifdef PRINTER_FI
+  fi_result();
+#endif
   sim_halt();
 #endif
   return 0;

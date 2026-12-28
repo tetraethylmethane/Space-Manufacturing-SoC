@@ -33,6 +33,7 @@ check "job end" 'grep -q "^printer: job end, running, layers inspected 4, defect
 check "every layer good" '[ "$(grep -c "^L,[0-9]*,[0-3],-,-,good,continue," "$log")" = 4 ]'
 check "no F record" '! grep -q "^F," "$log"'
 check "no error answer" '! grep -q "^error" "$log"'
+check "planner underruns" 'grep -q "planner underruns 0$" "$log"'
 check "T records" 'grep -q "^T," "$log"'
 # The model: nothing lost, and at X 60, Y 40, Z 5 mm (X and Y home one step,
 # 0.0125 mm, past the trigger point).

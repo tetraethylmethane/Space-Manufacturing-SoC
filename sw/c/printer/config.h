@@ -41,6 +41,15 @@
 #define MAX_FEED_Z 600     // mm/min, 10 mm/s
 #define MAX_FEED_E 1800    // mm/min, for moves of E alone
 #define MAX_STEP_RATE 20000  // steps/s per motor, below the stall rate
+// Acceleration (mm/s^2) and the speed every move starts and ends at (mm/s),
+// which also keeps a motor's first steps below START_RATE (steps/s). The
+// profile is queued in slices of SLICE_US.
+#define ACCEL_XY 1000
+#define ACCEL_Z 200
+#define ACCEL_E 1000
+#define START_SPEED 10
+#define START_RATE 2000
+#define SLICE_US 2000
 #define HOME_FEED_XY 3000  // mm/min
 #define HOME_FEED_Z 600
 #define HOME_BACKOFF_UM 2000

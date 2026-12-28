@@ -107,32 +107,65 @@ static void p_record(void) {
   tel_end();
 }
 
-// Pushes `n` steps of axis `a` over `dur` clocks.
-static void push(int a, int32_t n, uint32_t dur) {
-  if (!n) return;
-  uint32_t cnt = (uint32_t)iabs(n);
-  uint32_t interval = dur / cnt;
-  if (interval < MOTION_MIN_INTERVAL) interval = MOTION_MIN_INTERVAL;
-  if (interval > 0xFFFFFF) interval = 0xFFFFFF;
-  motion_push(a, interval, 0, (uint16_t)cnt, n > 0);
+// ------------------------------------------------------------- moves ---
+//
+// A move follows a trapezoid along its path: from START speed up to the feed
+// at the move's acceleration, then down to START again at its end (there is
+// no look-ahead, so every move starts and ends at that speed). The profile is
+// cut into slices of SLICE_US; in each slice every axis takes the steps that
+// bring it to its share of the path at the slice's end, evenly spaced, or a
+// dwell if it has none. Each slice is one segment per axis, of the same
+// length on every axis (the rounding of an interval is carried into the
+// next slice), so the axes stay in step. The slices are queued while the
+// move runs, a queue's depth ahead of the motors.
+
+static uint32_t underruns;  // slices queued after an axis had run dry
+
+uint32_t planner_underruns(void) { return underruns; }
+
+typedef struct {
+  int64_t len, v0, v, a;  // um, um/s, um/s, um/s^2
+  int64_t ta, tc, t;      // us: accelerating, cruising, the whole move
+  int64_t da;             // um covered while accelerating
+} profile_t;
+
+static void profile(profile_t *p) {
+  if (p->v0 > p->v) p->v0 = p->v;
+  p->da = (p->v * p->v - p->v0 * p->v0) / (2 * p->a);
+  if (2 * p->da > p->len) {
+    // Too short to reach the feed: a triangle.
+    p->v = isqrt64((uint64_t)(p->v0 * p->v0 + p->a * p->len));
+    if (p->v < p->v0) p->v = p->v0;
+    p->da = p->len / 2;
+  }
+  p->ta = (p->v - p->v0) * 1000000 / p->a;
+  p->tc = p->v ? (p->len - 2 * p->da) * 1000000 / p->v : 0;
+  if (p->tc < 0) p->tc = 0;
+  p->t = 2 * p->ta + p->tc;
+  if (p->t < 1) p->t = 1;
 }
 
-static int move_steps(const int32_t tgt_steps[4], uint32_t dur) {
-  int32_t d[4];
-  for (int a = 0; a < 4; a++) d[a] = tgt_steps[a] - steps[a];
-  for (int a = 0; a < 4; a++) push(a, d[a], dur);
-  run_and_wait();
-  if (fdir_state == STATE_HALTED) return PL_ERR_STOPPED;
-  int bad = -1;
-  for (int a = 0; a < 4; a++) {
-    if (motion_position(a) != tgt_steps[a]) bad = a;
+// Distance along the path at time t (us).
+static int64_t path_at(const profile_t *p, int64_t t) {
+  int64_t s;
+  if (t <= 0) return 0;
+  if (t >= p->t) return p->len;
+  if (t < p->ta) {
+    s = p->v0 * t / 1000000 + p->a * t / 1000 * t / 2000000000;  // a t^2 / 2, um
+  } else if (t < p->ta + p->tc) {
+    s = p->da + p->v * (t - p->ta) / 1000000;
+  } else {
+    int64_t u = p->t - t;
+    s = p->len - (p->v0 * u / 1000000 + p->a * u / 1000 * u / 2000000000);
   }
-  if (bad >= 0) {
-    fdir_fault(FAULT_ENDSTOP, bad);
-    return PL_ERR_STOPPED;
+  return s < 0 ? 0 : s > p->len ? p->len : s;
+}
+
+static int queues_have_room(void) {
+  for (int a = 0; a < MOTION_AXES; a++) {
+    if (motion_status(a) & MOTION_STATUS_FULL) return 0;
   }
-  for (int a = 0; a < 4; a++) steps[a] = tgt_steps[a];
-  return PL_OK;
+  return 1;
 }
 
 static int move_one(const int32_t t[4], int32_t feed) {
@@ -148,34 +181,105 @@ static int move_one(const int32_t t[4], int32_t feed) {
   e_rem = (int32_t)(e_milli - (int64_t)de_steps * 1000);
   tgt[AX_E] = steps[AX_E] + de_steps;
 
-  // Length of the path, and the feed limits of the axes that move.
-  uint32_t len = isqrt64((uint64_t)((int64_t)dx * dx + (int64_t)dy * dy + (int64_t)dz * dz));
-  if (!len) len = (uint32_t)iabs(de);
-  if (!len) return PL_OK;
-  if ((dx || dy) && feed > MAX_FEED_XY * 1000) feed = MAX_FEED_XY * 1000;
-  if (!dx && !dy && dz && feed > MAX_FEED_Z * 1000) feed = MAX_FEED_Z * 1000;
-  if (!dx && !dy && !dz && feed > MAX_FEED_E * 1000) feed = MAX_FEED_E * 1000;
-  if (feed < 1000) feed = 1000;
-  // Z is slow: a move with Z in it takes at least |dz| at MAX_FEED_Z.
-  uint64_t dur = (uint64_t)len * 60 * SYSCLK_FREQ / (uint64_t)feed;
-  uint64_t dur_z = (uint64_t)iabs(dz) * 60 * SYSCLK_FREQ / ((uint64_t)MAX_FEED_Z * 1000);
-  if (dur_z > dur) dur = dur_z;
-  // No motor above MAX_STEP_RATE.
-  int32_t nmax = 0;
+  int32_t d[4], nmax = 0;
   for (int a = 0; a < 4; a++) {
-    int32_t n = iabs(tgt[a] - steps[a]);
-    if (n > nmax) nmax = n;
+    d[a] = tgt[a] - steps[a];
+    if (iabs(d[a]) > nmax) nmax = iabs(d[a]);
   }
-  uint64_t dur_rate = (uint64_t)nmax * (SYSCLK_FREQ / MAX_STEP_RATE);
-  if (dur_rate > dur) dur = dur_rate;
-  dur /= SIL_MOTION;
-  if (dur > 0xFFFFFFFFull) dur = 0xFFFFFFFFull;
-
-  int r = move_steps(tgt, (uint32_t)dur);
-  if (r == PL_OK) {
+  if (!nmax) {
     for (int a = 0; a < 4; a++) pos_um[a] = t[a];
+    return PL_OK;
   }
-  return r;
+
+  // Path length, top speed and acceleration within every axis's limits.
+  profile_t p;
+  p.len = isqrt64((uint64_t)((int64_t)dx * dx + (int64_t)dy * dy + (int64_t)dz * dz));
+  if (!p.len) p.len = iabs(de);
+  int xy = dx || dy;
+  int64_t vmax = xy ? MAX_FEED_XY : dz ? MAX_FEED_Z : MAX_FEED_E;  // mm/min
+  int64_t v = feed < vmax * 1000 ? feed : vmax * 1000;            // um/min
+  v /= 60;                                                        // um/s
+  if (v < 1000) v = 1000;
+  p.a = (xy ? ACCEL_XY : dz ? ACCEL_Z : ACCEL_E) * 1000LL;
+  p.v0 = START_SPEED * 1000LL;
+  if (dz) {
+    // Z is slow: scale the path's limits so Z stays within its own.
+    int64_t vz = (int64_t)MAX_FEED_Z * 1000 / 60 * p.len / iabs(dz);
+    int64_t az = (int64_t)ACCEL_Z * 1000 * p.len / iabs(dz);
+    if (vz < v) v = vz;
+    if (az < p.a) p.a = az;
+  }
+  // No motor above MAX_STEP_RATE, or starting above START_RATE.
+  int64_t vr = (int64_t)MAX_STEP_RATE * p.len / nmax;
+  int64_t v0r = (int64_t)START_RATE * p.len / nmax;
+  if (vr < v) v = vr;
+  if (v0r < p.v0) p.v0 = v0r;
+  if (p.v0 < 1) p.v0 = 1;
+  p.v = v;
+  profile(&p);
+
+  // Slices: SLICE_US each, the last one taking the remainder.
+  int64_t slices = p.t / SLICE_US;
+  if (slices < 1) slices = 1;
+  int32_t done[4] = {0, 0, 0, 0};
+  uint32_t carry[4] = {0, 0, 0, 0};
+  int64_t t_prev = 0;
+  int started = 0;
+  for (int64_t k = 1; k <= slices; k++) {
+    int64_t t_k = k == slices ? p.t : k * SLICE_US;
+    int64_t s = path_at(&p, t_k);
+    uint32_t clocks = (uint32_t)((t_k - t_prev) * (SYSCLK_FREQ / 1000000) / SIL_MOTION);
+    t_prev = t_k;
+    service();
+    while (!queues_have_room()) {
+      if (fdir_state == STATE_HALTED) return PL_ERR_STOPPED;
+      service();
+    }
+    if (endstop_flags()) break;  // the hardware stopped an axis: see below
+    for (int a = 0; a < 4; a++) {
+      int32_t at = k == slices ? d[a] : (int32_t)((int64_t)d[a] * s / p.len);
+      int32_t n = iabs(at - done[a]);
+      done[a] = at;
+      if (started && (motion_status(a) & MOTION_STATUS_EMPTY) && !(DEV_READ(MOTION_ACTIVE) & (1u << a))) {
+        underruns++;
+      }
+      uint32_t c = clocks + carry[a];
+      if (n) {
+        uint32_t interval = c / (uint32_t)n;
+        if (interval < MOTION_MIN_INTERVAL) interval = MOTION_MIN_INTERVAL;
+        if (interval > 0xFFFFFF) interval = 0xFFFFFF;
+        carry[a] = c - interval * (uint32_t)n;
+        if (carry[a] > c) carry[a] = 0;
+        motion_push(a, interval, 0, (uint16_t)n, d[a] > 0);
+      } else {
+        carry[a] = 0;
+        motion_push(a, c > 0xFFFFFF ? 0xFFFFFF : c < MOTION_MIN_INTERVAL ? MOTION_MIN_INTERVAL : c, 0, 0, 0);
+      }
+    }
+    // Start once a few slices are queued on every axis, so all start together.
+    if (!started && (k >= 4 || k == slices)) {
+      motion_run(1);
+      started = 1;
+    }
+  }
+  if (!started) motion_run(1);
+  while (!idle()) service();
+  motion_run(0);
+  if (fdir_state == STATE_HALTED) return PL_ERR_STOPPED;
+
+  int bad = -1;
+  for (int a = 0; a < 4; a++) {
+    if (motion_position(a) != tgt[a]) bad = a;
+  }
+  if (bad >= 0 || endstop_flags()) {
+    fdir_fault(FAULT_ENDSTOP, bad >= 0 ? bad : 0);
+    return PL_ERR_STOPPED;
+  }
+  for (int a = 0; a < 4; a++) {
+    steps[a] = tgt[a];
+    pos_um[a] = t[a];
+  }
+  return PL_OK;
 }
 
 int planner_move(const int32_t t[4], int32_t feed) {
@@ -188,25 +292,8 @@ int planner_move(const int32_t t[4], int32_t feed) {
   if (xyz && !homed) return PL_ERR_HOMED;
   if (t[PL_E] != pos_um[PL_E] && thermal_temp(HEATER_HOT) < MIN_EXTRUDE_C * 10) return PL_ERR_COLD;
   DEV_WRITE(MOTION_ENABLE, 0xF);
-
-  // A segment counts at most 65,535 steps: split longer moves.
-  int32_t nmax = 0;
-  int32_t span[4] = {iabs(t[PL_X] - pos_um[PL_X] + t[PL_Y] - pos_um[PL_Y]) * STEPS_MM_AB / 1000,
-                     iabs(t[PL_X] - pos_um[PL_X] - t[PL_Y] + pos_um[PL_Y]) * STEPS_MM_AB / 1000,
-                     iabs(t[PL_Z] - pos_um[PL_Z]) * STEPS_MM_Z / 1000,
-                     iabs(t[PL_E] - pos_um[PL_E]) * STEPS_MM_E / 1000 * 2};
-  for (int a = 0; a < 4; a++) {
-    if (span[a] > nmax) nmax = span[a];
-  }
-  int pieces = nmax / 60000 + 1;
-  int32_t from[4];
-  for (int a = 0; a < 4; a++) from[a] = pos_um[a];
-  int r = PL_OK;
-  for (int k = 1; k <= pieces && r == PL_OK; k++) {
-    int32_t mid[4];
-    for (int a = 0; a < 4; a++) mid[a] = from[a] + (int32_t)((int64_t)(t[a] - from[a]) * k / pieces);
-    r = move_one(mid, feed);
-  }
+  clear_endstop_flags();
+  int r = move_one(t, feed);
   p_record();
   return r;
 }

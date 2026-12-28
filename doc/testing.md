@@ -208,11 +208,11 @@ and XADC inputs; the `sim` target and its loopbacks are unchanged.
 
 | Part | Model |
 |---|---|
-| Motion | CoreXY (A = X + Y, B = X − Y), 80 steps/mm on A and B, 400 on Z, 93 on E. Endstops at X, Y and Z 0. Counts crashes (2 mm past an endstop, or outside the build volume), steps faster than a motor can follow (lost), steps while a driver is disabled, and extrusion below 170 °C. `+printer_motion_speedup=<n>` raises the stall rate n times, for firmware that runs its moves n times faster |
-| Heaters | One thermal node each for the hot end (40 W), bed (100 W) and chamber walls (80 W), driven by the heater pins' duty. Thermal time runs `+printer_speedup` times faster than the clock, so a heat-up takes milliseconds of simulated time; firmware run against it divides its PWM period and control intervals by the same factor |
+| Motion | CoreXY (A = X + Y, B = X − Y), 80 steps/mm on A and B, 400 on Z, 93 on E. Endstops at X, Y and Z 0. Counts crashes (2 mm past an endstop, or outside the build volume), steps faster than a motor can follow, or a jump in step rate of more than 5000 steps/s from one step to the next (both lost), steps while a driver is disabled, and extrusion below 170 °C. `+printer_motion_speedup=<n>` raises the stall rate n times, for firmware that runs its moves n times faster |
+| Heaters | One thermal node each for the hot end (40 W), bed (100 W) and chamber walls (80 W), driven by the heater pins' duty. Thermal time runs `+printer_speedup` times faster than the clock, so a heat-up takes milliseconds of simulated time; firmware run against it divides its PWM period and control intervals by the same factor. `+printer_t0_hot`, `+printer_t0_bed` and `+printer_t0_chamber` start it hot |
 | Thermocouples | Two MAX6675 on SPI CS0 and CS1, with the real word format, the 0.22 s conversion (a read during it restarts it and returns the old value) and the 100 ns SCK timing checked |
 | Thermistors | 100 k NTC, B 3950, in a 4.7 k divider from 1.0 V, on VAUX0 (bed) and VAUX8 (chamber) |
-| Camera | A top-down 320 × 240 image at 4 px/mm, through the OV7670 model: dark bed, and a 0.4 mm bright bead laid wherever the nozzle moves with extruder steps behind it. Dim unless the LED ring (PWM 15) is on. The carriage hides a 30 mm square around the nozzle (`+printer_head_mm`, half the side, default 15; `printer_sil` sets 0), so firmware must park it before a capture |
+| Camera | A top-down 320 × 240 image at 4 px/mm, through the OV7670 model: dark bed, and a 0.4 mm bright bead laid wherever the nozzle moves with extruder steps behind it, brighter for each layer stacked on a pixel (144 for one, +16 a layer, up to 240). Dim unless the LED ring (PWM 15) is on. The carriage hides a 30 mm square around the nozzle (`+printer_head_mm`, half the side, default 15; `printer_sil` sets 0), so firmware must park it before a capture |
 
 The values are the targets of [chip-printer-spec.md](chip-printer-spec.md),
 to be replaced by the measured ones ([printer-checklist.md](printer-checklist.md)).
@@ -269,6 +269,7 @@ line as it would the host, with the moves run ten times faster
 bash util/build_sw.sh && bash util/build_printer_sim.sh
 bash util/run_printer_job.sh                                   # about 8 minutes
 bash util/run_printer_job.sh "" +printer_fault=under_extrusion
+bash util/run_printer_job.sh "" +printer_fault=x_skip +printer_fault_at=11000000
 ```
 
 The clean run passes when every layer is inspected and judged good, no `F`
@@ -276,14 +277,15 @@ record or `error` answer appears, and the model puts the head where the job
 left it with nothing lost. CI runs it, with the parser's host test
 (`sw/c/printer/test/gcode_test.c`).
 
-Results (28 Dec 2026):
+Results (28 Dec 2026, with acceleration and the height check):
 
 | Run | What the firmware did |
 |---|---|
-| Clean | Four layers parked, captured and judged good: 101–102 % of the expected bead pixels on the path, none elsewhere. 68 M cycles. Longest time between two runs of the control loops: 33,081 cycles (0.66 ms), against the heater watchdog's 1 s |
+| Clean | Four layers parked, captured and judged good: 101–103 % of the expected bead pixels on the path, none elsewhere, the whole path one layer higher each time. 78 M cycles. No planner underrun, nothing lost in the model. Longest time between two runs of the control loops: 33,107 cycles (0.66 ms), against the heater watchdog's 1 s |
 | `hotend_heater_open` | Heating without a rise for 30 plant s: `heat_stalled`, every heater off, motion aborted, halted; every later line answered `error: halted` |
-| `under_extrusion` | 50 % coverage on every layer: flow raised to 110, 120, 130 %, then paused on the fourth defective layer with the head parked (`layer_defect`) |
-| `x_skip` from cycle 20 M | Layer 0 good; layers 1 and 2 judged a shift and X and Y re-homed; layer 3 judged good. Its bead fell exactly on layer 2's misplaced bead, which the check had already accepted as material on the bed, and a top-down image cannot tell one layer from another stacked on it. Needs the height or edge cues of the networks or the outline registration (model-architecture.md, section 7) |
+| `under_extrusion` | 50–52 % coverage on every layer: flow raised to 110, 120, 130 %, then paused on the fourth defective layer with the head parked (`layer_defect`) |
+| `x_skip` from cycle 11 M (during the travel to the part) | Every layer judged a shift and X and Y re-homed; paused on the fourth (`layer_defect`). Layers 2 and 3 fell exactly on the misplaced bead of the layer before, so no new material lay off the path (0 stray pixels), but only 16 % of their path rose while the cells beside it did: the height check. Before it, the firmware judged such a layer good |
+| `x_skip` from cycle 20 M (after the travel) | Every layer judged good, at 132 % coverage. The lost steps fall on moves that go out and back, so the square comes out 0.6 mm short on one diagonal but in place; the head ends 0.18 mm off. Within what the check accepts |
 
 Running the firmware found two more faults. The heater watchdog in
 simulation had been scaled by the thermal speedup to 10,000 clocks, shorter
@@ -295,6 +297,14 @@ re-home drove Y 62 mm past its endstop. The compare is now signed, and
 `tb_motion` homes across 0. The classical check also first judged material it
 had already reported again on every later layer; it now adds it to the
 material known to be on the bed.
+
+Moves first ran at constant speed, starting and stopping at full feed. The
+planner now runs a trapezoidal profile (spec section 4.1), and the model
+loses a step at a jump of more than 5000 steps/s, so the clean run checks
+the acceleration too: the old constant-speed travel at 100 mm/s (8000
+steps/s) would now lose steps. The motion queues are fed in 2 ms slices;
+the run counts a slice that found an axis's queue empty (`planner
+underruns`), and the clean run must have none.
 
 ## Program reload
 

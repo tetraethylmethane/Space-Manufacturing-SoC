@@ -1,10 +1,10 @@
 // Motion: millimetres to motor steps through the CoreXY frame, soft limits,
 // homing, and one straight move at a time.
 //
-// Each move is loaded on every axis that moves with RUN clear and started
-// together, at constant speed, and the planner waits for it to finish before
-// the next. There is no acceleration or look-ahead yet: speeds are capped
-// at what the motors can start at (config.h). The motion block's endstop
+// Each move runs a trapezoid along its path, accelerating from START_SPEED to
+// the feed and back, queued in slices of SLICE_US that keep the axes in
+// step (planner.c). There is no look-ahead: every move starts and ends at
+// START_SPEED, and the planner waits for a move to end before the next. The motion block's endstop
 // stop and CTRL.ABORT act in hardware whatever this code does.
 #ifndef PRINTER_PLANNER_H_
 #define PRINTER_PLANNER_H_
@@ -51,6 +51,9 @@ void planner_abort(void);
 
 // M84.
 void planner_disable(void);
+
+// Slices queued after an axis had already run out (should be 0).
+uint32_t planner_underruns(void);
 
 // Integer square root.
 uint32_t isqrt64(uint64_t v);

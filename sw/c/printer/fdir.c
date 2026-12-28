@@ -1,5 +1,7 @@
 #include "fdir.h"
 
+#include "demo_system.h"
+
 #include "planner.h"
 #include "telemetry.h"
 #include "thermal.h"
@@ -16,6 +18,13 @@ static const char *const names[FAULT_CODES] = {
 const char *fdir_name(int code) { return code >= 0 && code < FAULT_CODES ? names[code] : "?"; }
 
 static void record(int code, int32_t detail) {
+#ifdef PRINTER_FI
+  if (code != FAULT_RESET) {
+    puts("FI: DETECT ");
+    puts(fdir_name(code));
+    putchar('\n');
+  }
+#endif
   tel_begin('F');
   tel_int(code);
   tel_str(fdir_name(code));

@@ -8,9 +8,11 @@
 //
 // Motion: CoreXY, A = X + Y and B = X - Y in motor steps, 80 steps/mm on A
 // and B, 400 on Z, 93 on E. DIR = 1 counts up. Steps while a driver is
-// disabled are ignored and counted. A motor stepped faster than StallRate
-// loses the step. The X, Y and Z minimum endstops read high (triggered) at or
-// below 0 mm; driving 2 mm past one, or past the build volume, is a crash.
+// disabled are ignored and counted. A motor stepped faster than StallRate,
+// or whose step rate jumps by more than MaxJump from one step to the next
+// (a start or speed-up without acceleration), loses the step. The X, Y and Z
+// minimum endstops read high (triggered) at or below 0 mm; driving 2 mm past
+// one, or past the build volume, is a crash.
 // Motion runs in real time.
 //
 // Thermal: one lumped node per heater, C dT/dt = P * duty - (T - Tamb) / R,
@@ -44,7 +46,9 @@
 // bead (1/93 mm of 1.75 mm filament as a 0.4 x 0.2 mm bead), and every A or
 // B step with credit left lays a 0.4 mm bright line at the nozzle and uses
 // the distance moved. Without the LED ring (PWM channel 15) the image is a
-// quarter as bright. The carriage hides a square of 2 x +printer_head_mm
+// quarter as bright. Each layer stacked on a pixel makes it brighter (144 for
+// one layer, +16 a layer, up to 240), as the LED ring lights a taller stack
+// more. The carriage hides a square of 2 x +printer_head_mm
 // (default 15 mm) around the nozzle, so the head must be parked out of view
 // for a capture. The camera model reads it through cam_x_i, cam_y_i.
 //
@@ -52,6 +56,9 @@
 // real step rate before it stalls, for firmware that runs its moves n times
 // faster in simulation, as with the thermal speedup. Motion itself is not
 // rescaled.
+//
+// +printer_t0_hot, +printer_t0_bed, +printer_t0_chamber (C) set the start
+// temperatures, for runs that skip the heat-up.
 //
 // +printer_trace=<file> writes a CSV line every +printer_log=<clocks>
 // (default 250,000). A summary is printed when the simulation ends.
@@ -91,6 +98,10 @@ module printer_model #(
   localparam real MaxX = 120.0, MaxY = 120.0, MaxZ = 100.0;
   localparam real StallRate = 30000.0;  // steps/s a motor can follow
   localparam int  StallClocks = int'(ClkHz / StallRate);
+  // A motor at rest starts, and a running one speeds up, by at most MaxJump
+  // steps/s from one step to the next (62 mm/s on A or B); a bigger jump
+  // loses the step. Firmware without acceleration hits this on fast moves.
+  localparam real MaxJump = 5000.0;
   localparam real MinExtrudeC = 170.0;
 
   localparam real Tamb = 25.0;
@@ -178,6 +189,13 @@ module printer_model #(
   end
 
   real t_hot = Tamb, t_bed = Tamb, t_ch = Tamb;
+  initial begin
+    real r;
+    // Start temperatures, for runs that skip the heat-up.
+    if ($value$plusargs("printer_t0_hot=%f", r)) t_hot = r;
+    if ($value$plusargs("printer_t0_bed=%f", r)) t_bed = r;
+    if ($value$plusargs("printer_t0_chamber=%f", r)) t_ch = r;
+  end
   int  a_steps = 0;
 
   // Bead credit (mm of line still to lay) from the extruder steps, used up by
@@ -187,6 +205,17 @@ module printer_model #(
   localparam real StepPath = 1.0 / 160.0;
   real bead = 0.0;
 
+  longint last_gap [4] = '{default: longint'(1) <<< 40};
+  // Step rates in real time: in simulation the firmware runs its moves
+  // motion_speedup times faster.
+  function automatic bit speed_jump(longint gap, longint prev);
+    real now_r, prev_r;
+    now_r  = ClkHz / (real'(gap) * real'(motion_speedup));
+    prev_r = ClkHz / (real'(prev) * real'(motion_speedup));
+    if (prev_r < 100.0) prev_r = 0.0;  // at rest
+    return now_r - prev_r > MaxJump;
+  endfunction
+
   always @(posedge clk_i) begin
     automatic real b = bead;
     step_q <= step_i;
@@ -195,6 +224,8 @@ module printer_model #(
         if (!en_i[i]) begin
           ignored_steps <= ignored_steps + 1;
         end else if (cycle - last_step[i] < stall_clocks) begin
+          stalls <= stalls + 1;
+        end else if (speed_jump(cycle - last_step[i], last_gap[i])) begin
           stalls <= stalls + 1;
         end else if (i == 0 && fault_on("x_skip") && (a_steps % 10) == 9) begin
           skipped <= skipped + 1;
@@ -213,6 +244,7 @@ module printer_model #(
           if (i == 3 && dir_i[3] && t_hot < MinExtrudeC) cold_extrude <= cold_extrude + 1;
         end
         last_step[i] <= cycle;
+        last_gap[i] <= cycle - last_step[i];
       end
     end
     bead <= b;
@@ -336,9 +368,29 @@ module printer_model #(
 
   // A 0.4 mm bead is 1.6 px wide: two pixels by two at the nozzle, or one by
   // one with under_extrusion.
+  // Bead height in layers per pixel: the LED ring lights the top of a
+  // taller stack more, so each layer adds 16 to the brightness, from 144 for
+  // one layer to 240 for seven or more.
+  logic [2:0] hgt [CamW * CamH];
+  int         zl [CamW * CamH];
+  initial for (int i = 0; i < CamW * CamH; i++) begin
+    hgt[i] = 3'd0;
+    zl[i]  = -1;
+  end
+
   task automatic lay_px(int px, int py);
+    logic [16:0] i;
+    int zc, h;
     if (px >= 0 && px < CamW && py >= 0 && py < CamH) begin
-      image[py * CamW + px] <= 8'd200;
+      i  = 17'(py * CamW + px);
+      zc = int'(z_mm * 100.0);
+      if (zc > zl[i]) begin
+        zl[i] <= zc;
+        if (hgt[i] != 3'd7) hgt[i] <= hgt[i] + 3'd1;
+        h = int'(hgt[i]);
+        if (h > 6) h = 6;
+        image[i] <= 8'(144 + 16 * h);
+      end
     end
   endtask
 

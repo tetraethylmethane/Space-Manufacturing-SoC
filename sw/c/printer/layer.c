@@ -38,6 +38,7 @@ static uint8_t seen[MAP_W * MAP_H / 8]; // stray material found this time
 static uint32_t path_um;                // this layer's extruded path length
 static int32_t layer_no = -1;           // the layer being printed
 static uint32_t inspected, defects;
+static uint32_t verdicts;  // every verdict so far, folded in (layer_verdicts)
 static int in_a_row;                    // defective layers in a row
 static int parked;
 static uint16_t stray_x[STRAY_KEEP], stray_y[STRAY_KEEP];
@@ -63,6 +64,33 @@ static int map_near(const uint8_t *m, int x, int y, int r) {
   return 0;
 }
 
+// Bead brightness per 1 mm cell (4 x 4 pixels), 4 bits: the brightest bead
+// pixel in it, divided by 16, or 0 for bare bed. The LED ring lights the top
+// of a taller stack more, so a cell that a layer was laid on gets brighter.
+// lvl_prev is what the last inspection saw.
+#define LVL_W (CAM_W / 4)
+#define LVL_H (CAM_H / 4)
+#define LVL_TOP 15  // saturated: a rise can no longer show
+static uint8_t lvl_now[LVL_W * LVL_H / 2], lvl_prev[LVL_W * LVL_H / 2];
+
+static int lvl_get(const uint8_t *m, int i) { return (m[i >> 1] >> (4 * (i & 1))) & 0xF; }
+
+static void lvl_raise(uint8_t *m, int i, int v) {
+  if (v <= lvl_get(m, i)) return;
+  m[i >> 1] = (uint8_t)((m[i >> 1] & ~(0xF << (4 * (i & 1)))) | (v << (4 * (i & 1))));
+}
+
+// Does this layer's path pass through 1 mm cell (lx, ly), or the cells
+// around it within r?
+static int path_in_lvl(int lx, int ly, int r) {
+  for (int y = 2 * (ly - r); y < 2 * (ly + r + 1); y++) {
+    for (int x = 2 * (lx - r); x < 2 * (lx + r + 1); x++) {
+      if (map_get(cur, x, y)) return 1;
+    }
+  }
+  return 0;
+}
+
 void layer_init(void) {
   for (unsigned i = 0; i < sizeof cur; i++) cur[i] = cum[i] = seen[i] = 0;
   path_um = 0;
@@ -70,6 +98,7 @@ void layer_init(void) {
 
 uint32_t layer_inspected(void) { return inspected; }
 uint32_t layer_defects(void) { return defects; }
+uint32_t layer_verdicts(void) { return verdicts; }
 
 static int32_t iabs(int32_t v) { return v < 0 ? -v : v; }
 
@@ -103,11 +132,14 @@ typedef struct {
   int cls;
   int32_t cover;  // percent
   int32_t stray;  // pixels
+  int32_t raised;  // percent of this layer's path cells that got brighter
+  int32_t rose_off;  // cells away from the path that got brighter
   int dx, dy;     // shift found, cells
 } classical_t;
 
 static void classical(classical_t *c) {
   const volatile uint32_t *fb = (const volatile uint32_t *)FBUF_BASE;
+  for (unsigned i = 0; i < sizeof lvl_now; i++) lvl_now[i] = 0;
   int32_t on_path = 0, stray = 0, kept = 0;
   for (int y = 0; y < CAM_H; y++) {
     for (int xw = 0; xw < CAM_W / 4; xw++) {
@@ -116,6 +148,7 @@ static void classical(classical_t *c) {
       for (int k = 0; k < 4; k++) {
         if (((w >> (8 * k)) & 0xFF) < BRIGHT) continue;
         int x = xw * 4 + k, cx = x / 2, cy = y / 2;
+        lvl_raise(lvl_now, (y / 4) * LVL_W + x / 4, (int)((w >> (8 * k)) & 0xFF) >> 4);
         if (map_near(cur, cx, cy, 1)) {
           on_path++;
         } else if (!map_near(cur, cx, cy, 2) && !map_near(cum, cx, cy, 2)) {
@@ -137,8 +170,31 @@ static void classical(classical_t *c) {
   c->stray = stray;
   c->dx = c->dy = 0;
 
+  // Where did material rise? On a good layer, on its own path; a layer that
+  // went elsewhere leaves its path as it was and raises other cells, even
+  // where it lands on material already there (which the stray count misses).
+  int32_t path_cells = 0, raised = 0, rose_off = 0;
+  for (int ly = 0; ly < LVL_H; ly++) {
+    for (int lx = 0; lx < LVL_W; lx++) {
+      int i = ly * LVL_W + lx, now = lvl_get(lvl_now, i), was = lvl_get(lvl_prev, i);
+      if (path_in_lvl(lx, ly, 0)) {
+        if (was >= LVL_TOP) continue;
+        path_cells++;
+        if (now > was) raised++;
+      } else if (now > was && was > 0 && !path_in_lvl(lx, ly, 1)) {
+        rose_off++;  // material that was there before and grew
+      }
+    }
+    service();
+  }
+  for (unsigned i = 0; i < sizeof lvl_now; i++) lvl_prev[i] = lvl_now[i];
+  c->raised = path_cells ? raised * 100 / path_cells : 100;
+  c->rose_off = rose_off;
+
   int32_t stray_max = expect / 20 > 8 ? expect / 20 : 8;
-  if (stray > stray_max) {
+  if (c->raised < 50 && rose_off * 4 >= path_cells && rose_off >= 2) {
+    c->cls = CL_SHIFT;
+  } else if (stray > stray_max) {
     // Does the stray material fit this layer's path, moved?
     int32_t best = 0;
     for (int dy = -SHIFT_MAX; dy <= SHIFT_MAX; dy++) {
@@ -190,7 +246,8 @@ static void inspect(void) {
   if (st != CAM_STATUS_DONE) {
     // No image: nothing to judge. Report it and carry on.
     c.cls = -1;
-    c.cover = c.stray = 0;
+    c.cover = c.stray = c.rose_off = 0;
+    c.raised = 100;
   } else {
     classical(&c);
   }
@@ -233,6 +290,11 @@ static void inspect(void) {
     in_a_row = 0;
   }
 
+  verdicts = verdicts * 31u + (uint32_t)(cls + 3) * 8u + (uint32_t)action[0];
+#ifdef PRINTER_FI
+  if (cls != CL_GOOD) puts("FI: DETECT layer\n");
+#endif
+
   tel_begin('L');
   tel_int(layer_no);
   tel_str(net_class);
@@ -242,6 +304,7 @@ static void inspect(void) {
   tel_str(action);
   tel_int(c.cover);
   tel_int(c.stray);
+  tel_int(c.raised);
   tel_end();
 
   if (action[0] == 'p') {

@@ -10,7 +10,12 @@
 //   - stray: bright pixels away from every layer's path so far and from stray
 //     material already found on earlier layers. If most of
 //     them fit this layer's path moved by some offset, the layer has shifted.
-// Verdict: shift if stray pixels fit an offset; stringing if there are stray
+//   - raised: the share of this layer's path that got brighter since the last
+//     inspection (a taller stack is lit more), against cells away from the
+//     path that did. A layer laid elsewhere, even on top of material already
+//     there, leaves its own path as it was.
+// Verdict: shift if under half the path rose while material rose elsewhere,
+// or if stray pixels fit an offset; stringing if there are stray
 // pixels that do not; under- or over-extrusion if coverage is below 70 % or
 // above 150 %; good otherwise.
 //
@@ -23,7 +28,8 @@
 // two still disagree the print pauses (doc/chip-printer-spec.md, section 5).
 //
 // Each inspection writes an L record: layer, classifier class, confidence,
-// classical class, action, then the coverage (%) and the stray pixel count.
+// classical class, action, then the coverage (%), the stray pixel count and
+// the raised share of the path (%).
 #ifndef PRINTER_LAYER_H_
 #define PRINTER_LAYER_H_
 
@@ -44,5 +50,8 @@ int layer_resume(void);
 // Counts for the end-of-job summary.
 uint32_t layer_inspected(void);
 uint32_t layer_defects(void);
+// The verdicts and actions of every check so far, folded into one word, for
+// the fault campaign's result (no times or pixel counts in it).
+uint32_t layer_verdicts(void);
 
 #endif  // PRINTER_LAYER_H_
