@@ -56,12 +56,20 @@ rated current.
 | What crosses the wall | Nothing moving: torque passes through a closed cup | A turning shaft, through a greased lip or double O-ring seal | Only wires | Only wires |
 | Leak | None from the coupling | Measurable; must fit the budget above, and grows with wear | None from motion | None from motion |
 | Position error | Coupling lag under load; must stay well under 0.9° (A, B) | None | None | None |
-| Heat | Motors in air, no change | Motors in air, no change | Motor heat leaves through its mount to the wall; needs low current and a temperature sensor | As C; built for it |
+| Heat | Motors in air, no change | Motors in air, no change | Motor heat leaves through its mount to a heat sink (section 4); needs low current and a temperature sensor | As C; built for it |
 | Outgassing inside | None added | Seal grease | Motor lacquer, bearing grease, cable insulation | Low by design |
 | Cost and lead time | Highest of the four for three units; quote needed | Lowest | Low: the motors already planned, plus brackets | High; quote needed |
 | Wall crossings | 3 rotary + filament | 3 rotary + filament | 16 motor conductors + filament; the motor sensors share the I²C lines already crossing | As C |
 | Like a flight printer? | No: a ground-test fixture | No | Yes: in orbit the motors sit in vacuum, or in cabin air without buoyant convection, and must shed heat by conduction | Yes |
 | Changes to documents | PR-VAC-03 reworded | PR-VAC-03 reworded | PR-ARC-03, PR-VAC-03, the paper's testbed section, the CAD | As C |
+
+**What published vacuum printers did.** Both vacuum FFF printers we
+reviewed put the motors inside. Kühn-Kauffeldt et al. (Scientific Reports,
+2025) used Lin Engineering 4118M-06P vacuum-rated NEMA 17 motors inside a
+chamber at about 10⁻⁴ mbar, all water-cooled, with liquid feedthroughs. The
+same group's PEEK printer (Progress in Additive Manufacturing, 2024) also
+used vacuum-rated NEMA 17 motors inside, water-cooled. Neither used rotary
+feedthroughs. This is option D with the cooling of section 4.
 
 The filament crossing is a sliding seal in every option except one where the
 spool also goes inside. That is possible for a small spool (a 1 kg spool is
@@ -77,11 +85,18 @@ P falls with the square of the current, running at about 30 % of rated
 current cuts dissipation to about a tenth. The TMC2209 current is set by its
 reference voltage, so this needs no firmware change.
 
-Heat then flows through an aluminium mount to the chamber wall, which is
-temperature-controlled anyway (PR-THM-01). A mount with a 42 × 42 mm face
-and 5 mm thick has a conductance of about 70 W/K. The limits are the
-contact resistances and the path from winding to case, not the mount. That
-is why the decision needs a test, not only this estimate.
+Heat then flows through an aluminium mount to a heat sink. A mount with a
+42 × 42 mm face and 5 mm thick has a conductance of about 70 W/K. The limits
+are the contact resistances and the path from winding to case, not the
+mount. That is why the decision needs a test, not only this estimate.
+
+**The sink.** The first draft sent this heat to the chamber wall. The wall
+runs at 60 °C (checklist H5), so every motor case would sit above 60 °C
+before its own heating, with a thin margin to the case limit on the motor's
+datasheet. Trade study 03 chooses a pumped fluid loop for the hot end, with
+its sink outside the chamber. Mounting the motors on cold blocks on the same
+loop keeps them near room temperature, at the cost of three more cold blocks
+on the loop and no more wall crossings.
 
 **Temperature sensing.** The pin plan has one spare signal (spec section 8),
 so four new analogue channels do not fit. An I²C temperature sensor on each
@@ -91,8 +106,10 @@ section 5.
 
 ## 5. Recommendation
 
-Choose **C**, motors inside and cooled by conduction, if one motor passes the
-test below. If it fails, fall back to **A** for A and B. Z moves slowly and
+Choose **C**, motors inside and cooled by conduction **to cold blocks on the
+hot end's fluid loop** (trade study 03), if one motor passes the test below.
+This is the arrangement both published vacuum printers used (section 3),
+with ordinary motors prepared for vacuum in place of vacuum-rated ones. If it fails, fall back to **A** for A and B. Z moves slowly and
 tolerates 4.5°, so its coupling is less demanding.
 
 C is the cheapest option, adds no moving seal, and is the only one that tests
@@ -115,7 +132,8 @@ motors cannot be prepared this way, D is the version of C to quote.
 **Test to decide.** In a chamber at the sweep's lowest pressure, 10⁻³ mbar
 (PR-VAC-06), where gas conduction no longer helps and cooling is at its
 worst, mount one NEMA 17, prepared as above, on the planned
-bracket, bolted to a plate held at the wall's working temperature. Run it at
+bracket, bolted to a cold block on the planned loop, with the chamber wall
+at its working temperature of 60 °C. Run it at
 the planned current on a duty cycle like a print, for 4 h. Record the case
 temperature with a thermocouple, and the torque margin by commanding the
 firmware's maximum acceleration against the expected load at the end.
@@ -127,10 +145,10 @@ firmware's maximum acceleration against the expected load at the end.
 ## 6. If C is chosen
 
 - PR-ARC-03: "Every motor inside the chamber shall be cooled by conduction
-  to the chamber wall, run at a current set for the load, use grease and
+  to the hot end's fluid loop, run at a current set for the load, use grease and
   insulation chosen for vacuum, and have its case temperature measured."
-- PR-VAC-03: "Only electrical conductors and the filament shall cross the
-  chamber wall."
+- PR-VAC-03: "Only electrical conductors, the cooling loop and the filament
+  shall cross the chamber wall."
 - PR-VAC-01: add the print time and the allowed pressure rise.
 - A new thermal check for motor case temperature in spec section 5, and the
   I²C sensors in spec section 3.
@@ -139,9 +157,19 @@ firmware's maximum acceleration against the expected load at the end.
 - The CAD: move the motors inside, onto the frame, and replace the shaft
   crossings with a sealed electrical feedthrough.
 
-## 7. Change log
+## 7. Sources
+
+- Kühn-Kauffeldt et al., Scientific Reports, 2025, vacuum FFF of PLA, motors
+  inside and water-cooled, <https://pmc.ncbi.nlm.nih.gov/articles/PMC12304254/>
+- Kühn-Kauffeldt et al., Progress in Additive Manufacturing, 2024, PEEK
+  printed at low pressure, <https://pmc.ncbi.nlm.nih.gov/articles/PMC12267327/>
+- Quinn et al., CEAS Space Journal, 2021, contamination from printing in
+  vacuum (cited in the paper)
+
+## 8. Change log
 
 | Date | Change |
 |---|---|
 | 29 Dec 2026 | Draft. |
 | 29 Dec 2026 | Contamination from the printer's own parts (option C needs vacuum grease and insulation); the deciding test moved to 10⁻³ mbar, the sweep's lowest pressure. |
+| 29 Dec 2026 | Published precedent added: both vacuum FFF printers reviewed ran vacuum-rated motors inside, water-cooled. The motors' sink moved from the 60 °C wall to the hot end's fluid loop (trade study 03); the test and the PR-ARC-03 and PR-VAC-03 wording changed with it. |
