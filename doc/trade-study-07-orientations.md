@@ -19,13 +19,12 @@ machine.
 
 ## 2. What the literature says
 
-- **Print angle to gravity changes strength.** A study in Acta Astronautica
-  printed FDM specimens at 0° to 90° to gravity, in 15° steps, treating one
+- **Print angle to gravity changes strength.** Huang and Zhu (Acta
+  Astronautica, 2025) printed FDM specimens at 0° to 90° to gravity, in 15° steps, treating one
   end of the range as a stand-in for microgravity. Tensile strength and
   fracture strain fell as the print angle increased, while compression
   improved from 0° to 15°. A York University thesis reports the same
-  experiment. We have read the abstracts and a summary, not yet the full
-  paper; its authors and DOI are to be confirmed before the paper cites it.
+  experiment. The paper now cites it.
 - **Flight results.** NASA's 3D Printing in Zero-G mission compared parts
   printed on the ISS with ground controls and found no engineering-significant
   effect of microgravity on the process (Prater et al., 2019, already cited in
@@ -155,10 +154,10 @@ In each of O1, O2 and O3, at working pressure:
 
 ## 9. Sources
 
-- Print angle to gravity: "An experimental investigation of microgravity
-  conditions on FDM-based in-space polymer additive manufacturing", Acta
-  Astronautica, <https://www.sciencedirect.com/science/article/pii/S0094576524008014>
-  (authors and DOI to be confirmed)
+- Print angle to gravity: A. Huang and Z. H. Zhu, "An experimental
+  investigation of microgravity conditions on FDM-based in-space polymer
+  additive manufacturing", Acta Astronautica, vol. 228, pp. 886–899, 2025,
+  doi:10.1016/j.actaastro.2024.12.052
 - The same experiment: York University thesis, "Experimental Investigation of
   Effect of Gravity on Properties of Parts",
   <https://yorkspace.library.yorku.ca/server/api/core/bitstreams/518a34ab-c980-41f7-97a2-68448761d4f7/content>
@@ -172,3 +171,4 @@ In each of O1, O2 and O3, at working pressure:
 | Date | Change |
 |---|---|
 | 29 Dec 2026 | Draft. |
+| 30 Dec 2026 | Gravity-angle study: authors, volume, pages and DOI confirmed from Crossref. |
