@@ -107,10 +107,76 @@ the yield and ultimate allowables of the alloy chosen.
   vibration ratings are recorded and compared with LC3 at the lid.
 - **The pump is not included.** It stays on the ground.
 
-**Tool.** Fusion Simulation runs both the modal and the static stress
-studies. LC3 needs the modal results first, so the order is LC1, LC3, LC2.
+**Tool.** CalculiX 2.24, driven by `cad/chamber_fe.py` (section 6).
+Fusion's scripting interface can solve static stress studies only, through
+its cloud, and gives no access to the result values, so it is not used for
+these load cases.
 
-## 6. Document changes
+## 6. Results
+
+`cad/chamber_fe.py` builds the printer as it would launch from the CAD
+skeleton's dimensions and runs every load case above. It also runs LC0, the
+chamber under one atmosphere, for trade study 06. The model:
+
+- chamber walls, lid, floor and ribs as 8-node shells on their mid-surfaces;
+- the 2020 frame as beams with the profile's area and bending inertia
+  (Misumi HFS5-2020: 183 mm², 7,420 mm⁴), on four G10 standoffs on the floor;
+- everything else as point masses where it is mounted, with the launch locks
+  in place; heaters, insulation and tubing spread over the walls;
+- fixed at four 20 mm feet under the floor corners;
+- 19.0 kg as drawn, which matches the 18.9 kg of trade study 06.
+
+For LC3 the printer is treated as two subsystems, each with its own modal
+run: the frame on its standoffs, and the chamber carrying the frame's mass
+at the standoff feet. Each takes the 3σ Miles load of its own dominant mode
+in each direction, and the two loads are applied together. The GEVS
+component spectrum is the larger of the two everywhere that matters.
+
+Allowables: 6061-T6 minimum 240 MPa yield and 290 MPa ultimate; 6063-T5
+minimum 97 and 140 MPa; G10 240 MPa ultimate, the low end of distributors'
+ranges.
+
+**As drawn:** 5 mm lid, 15 mm ribs, 20 mm standoffs, 6063-T5 frame.
+
+| Case | Result | Pass? |
+|---|---|---|
+| LC1 | First mode 58.5 Hz, the frame swaying on its standoffs | Yes, above 40 Hz; below the 100 Hz target |
+| LC2 | Lowest margin +0.61, the standoffs at 18.8 g in X | Yes |
+| LC3, Q = 10 | Standoffs −0.20, frame −0.14 on yield (X); chamber −0.02 on ultimate (Y) | **No** |
+| LC0 | The viewport moves 0.99 mm; chamber margin +0.13 on yield | **No**: limit 0.25 mm |
+
+**Variants** (one change at a time, from the drawn design):
+
+| Change | Effect |
+|---|---|
+| Lid 10 mm | Viewport 0.20 mm: passes LC0, for +1.3 kg |
+| Ribs 40 mm, lid 5 mm | Viewport 0.48 mm: not enough alone |
+| Standoffs 30 mm | Standoffs pass LC3 (+1.12); the frame becomes the weak part (−0.24 against 6063-T5 minimums) |
+| Standoffs 40 mm | As 30 mm; little more gained |
+
+**Proposed:** 10 mm lid, 30 mm ribs, 30 mm G10 standoffs, frame in 6061-T6.
+The model is then 20.9 kg.
+
+| Case | Result | Pass? |
+|---|---|---|
+| LC0 | Viewport 0.167 mm; chamber 68 MPa, margin +0.76 on yield | Yes |
+| LC1 | First mode 68.9 Hz | Yes |
+| LC2 | Lowest margin +1.34, the chamber at 18.8 g in X | Yes |
+| LC3, Q = 10 | Lowest margins: chamber +0.04 on ultimate (X), frame +0.75, standoffs +1.13 | Yes, narrowly for the chamber |
+| LC3, Q = 20 | Chamber −0.26 on ultimate (X), −0.24 (Y), −0.05 (Z); frame +0.24; standoffs +0.50 | Sensitivity only |
+
+**Where the chamber is critical.** In LC3 the highest chamber stress is in
+the floor, where each standoff lands. In the model a beam meets the shell at
+a single node, which concentrates the stress more than a real bolted foot
+would. The real joint spreads the load through a doubler pad. Before CDR,
+model one foot in detail with its pad and bolts, and confirm the margin.
+
+**What the frame alloy means.** 2020 extrusion is commonly 6063-T5. Against
+its *minimum* allowables the frame fails LC3. The proposal is to buy the
+profile in 6061-T6 (or to show, from the supplier's certificate, that its
+6063 lot is well above the minimum).
+
+## 7. Document changes
 
 - PR-STR-02: "The printer, in its launch configuration, shall show positive
   margin with factors of safety 2.0 on yield and 2.6 on ultimate for load
@@ -119,8 +185,12 @@ studies. LC3 needs the modal results first, so the order is LC1, LC3, LC2.
   only; the testbed does not need them, but the analysis assumes them.)
 - The paper's limitations: the launch claim is by analysis only, with the
   GEVS analysis-only factors of safety.
+- From the results (section 6): frame profile in 6061-T6; G10 standoffs of
+  30 mm diameter, landing on doubler pads in the floor; lid 10 mm with
+  30 mm ribs (trade study 06). The CAD skeleton takes these when they are
+  agreed.
 
-## 7. Sources
+## 8. Sources
 
 - SpaceX, Rideshare Payload User's Guide, Version 11, August 2026,
   <https://storage.googleapis.com/rideshare-static/Rideshare_Payload_Users_Guide.pdf>
@@ -132,10 +202,18 @@ studies. LC3 needs the modal results first, so the order is LC1, LC3, LC2.
   <https://femci.gsfc.nasa.gov/workshop/2001/posters/simmons/Simmons_MilesEquation.pdf>
 - Limits of Miles' equation: NASA NTRS 20190027547,
   <https://ntrs.nasa.gov/api/citations/20190027547/downloads/20190027547.pdf>
+- Aluminium allowables: 6061-T6 and 6063-T5 typical and minimum values, ASM
+  data via Aerospace Metals, <https://www.aerospacemetals.com/wp-content/uploads/2023/06/Aluminum-6061-T6-6061-T651.pdf>
+  and <https://www.aerospacemetals.com/wp-content/uploads/2023/06/Aluminum-6063-T5.pdf>;
+  Wikipedia, 6063 aluminium alloy (minimums), <https://en.wikipedia.org/wiki/6063_aluminium_alloy>
+- G10: Polymershapes Acculam Epoxyglas G10/FR4 datasheet,
+  <https://www.polymershapes.com/wp-content/uploads/2020/04/Polymershapes_Accurate_DataSheet-Acculam-Epoxyglas-G10-FR4.pdf>
+- Solver: CalculiX, <http://www.calculix.de/>
 
-## 8. Change log
+## 9. Change log
 
 | Date | Change |
 |---|---|
 | 29 Dec 2026 | Draft. |
 | 30 Dec 2026 | Stainless mass from the updated budget of trade study 06 (44 kg). |
+| 30 Dec 2026 | Results: the load cases run in CalculiX (`cad/chamber_fe.py`). As drawn the printer fails LC3 and LC0; a 10 mm lid, 30 mm ribs, 30 mm standoffs and a 6061-T6 frame pass every case at Q = 10. |

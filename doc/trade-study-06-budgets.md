@@ -63,9 +63,13 @@ overstates it, so these are bounds, not predictions. Two things follow:
   (to under 0.6 mm), and doubles the mass to about 18 kg. Ribs on a 5 mm wall
   do the same for less mass.
 
-The Fusion static stress study of the chamber under 1 atm sets the final
-thickness or ribs, with a deflection limit at the lid of 0.25 mm (one camera
-pixel; TBC with Vision).
+The finite-element check (trade study 05, section 6, LC0) sets the final
+thickness and ribs, against a deflection limit at the lid of 0.25 mm (one
+camera pixel; TBC with Vision). With the drawn 5 mm lid and 15 mm ribs, the
+viewport moves 0.99 mm and the walls reach 106 MPa, which agrees with the
+plate estimates above. Deeper ribs alone do not reach the limit (0.48 mm with
+40 mm ribs). A 10 mm lid with 30 mm ribs gives 0.167 mm and 68 MPa, for
+about 1.9 kg more, including the thicker standoffs the launch case needs.
 
 ## 4. Mass budget
 
@@ -136,8 +140,10 @@ that pressure are compared with a pump-off run.
 | Machining | Easy | Easy | Harder; welded |
 | Handling in the orientation tests (trade study 07) | Lightest | Heavier by about 40 % | Heaviest; a hoist or a turning fixture |
 
-Choose **A**, a 5 mm aluminium chamber with ribs, sized by the Fusion study
-to keep the lid within 0.25 mm. It is the lightest, warms fastest, and keeps
+Choose **A**, a 5 mm aluminium chamber with ribs, with the lid at 10 mm and
+the ribs 30 mm deep, which keeps the lid within 0.25 mm (section 3). That
+adds about 1.9 kg, so the printer is about **25 kg** with margin, at the
+limit proposed for PR-ENV-02 below; the mass margin is therefore used up. It is the lightest, warms fastest, and keeps
 the orientation tests easiest to handle. Stainless is
 the better vacuum material, but at 1 mbar to 10⁻³ mbar clean aluminium is
 adequate, and the mass costs every orientation test.
@@ -172,3 +178,4 @@ adequate, and the mass costs every orientation test.
 |---|---|
 | 29 Dec 2026 | Draft. |
 | 30 Dec 2026 | Figures from the CAD after the trade studies: with the motors inside, the chamber is 386 mm tall (34 L inside) and the ribbed aluminium chamber 9.2 kg; totals, warm-up and the PR-ENV-02 height updated. The recommendation is unchanged. |
+| 30 Dec 2026 | Chamber wall from the finite-element check of trade study 05: 10 mm lid and 30 mm ribs to meet 0.25 mm at the viewport; the printer is then about 25 kg with margin. |
