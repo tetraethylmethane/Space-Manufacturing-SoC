@@ -156,7 +156,7 @@ laboratory testbed needs.
 | 5 | Launch load case for PR-STR-02. | Printer | Preliminary design review |
 | 6 | Envelope, mass and power budget of the whole machine (PR-ENV-02). | Printer | Preliminary design review |
 | 7 | Orientations for PR-ENV-03. | Lead | Preliminary design review |
-| 8 | PR-ARC-03 and PR-VAC-03 conflict. With every motor outside, the A, B and Z shafts must cross the wall, and a belt cannot pass through a sealed wall. Choose sealed rotary feedthroughs (magnetically coupled, for example) or motors inside in sealed cans, then reword PR-VAC-03. The CAD skeleton shows the shafts crossing the lid and the floor. | Printer | Concept review |
+| 8 | PR-ARC-03 and PR-VAC-03 conflict. With every motor outside, the A, B and Z shafts must cross the wall, and a belt cannot pass through a sealed wall. Choose sealed rotary feedthroughs (magnetically coupled, for example) or motors inside in sealed cans, then reword PR-VAC-03. The CAD skeleton shows the shafts crossing the lid and the floor. Options and a recommendation: [trade-study-01-motors.md](trade-study-01-motors.md). | Printer | Concept review |
 
 ## 12. Reviews
 
