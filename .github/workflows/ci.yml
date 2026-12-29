@@ -11,6 +11,8 @@ name: CI
 # - the G-code parser's and the host program's tests, and the printer firmware (sw/c/printer) on
 #   a four-layer job against the printer model, which must print and pass
 #   every layer inspection (util/run_printer_job.sh).
+# - the printer's design values: the firmware and the printer model must use
+#   those in data/printer_params.json (util/check_printer_params.py).
 
 on:
   push:
@@ -42,6 +44,9 @@ jobs:
 
       - name: Install numpy
         run: pip install --user --break-system-packages numpy
+
+      - name: Check the printer's design values
+        run: python3 util/check_printer_params.py
 
       - name: Check the C kernels against the integer reference
         run: python3 util/inspect_ref.py check --seeds 4

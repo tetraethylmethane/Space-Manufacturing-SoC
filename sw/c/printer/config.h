@@ -1,6 +1,8 @@
 // Printer firmware configuration: the machine's values, from
-// doc/chip-printer-spec.md. Values marked (target) there are to be replaced
-// by the measured ones from doc/printer-checklist.md.
+// doc/chip-printer-spec.md and data/printer_params.json, which
+// util/check_printer_params.py checks this file against. Values marked
+// (target) there are to be replaced by the measured ones from
+// doc/printer-checklist.md.
 #ifndef PRINTER_CONFIG_H_
 #define PRINTER_CONFIG_H_
 
