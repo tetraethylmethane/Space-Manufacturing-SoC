@@ -353,6 +353,22 @@ python3 util/fault_campaign.py --sim $SIM --elf sw/c/build/tests/fi_inspect_hook
   --out results/fault_injection/fi_inspect_C0_hooks.csv
 ```
 
+For the printer firmware the workload is `printer_fi`: the firmware built
+with the fault-injection protocol, running a one-layer job
+(`sw/c/printer/jobs/fi_job.gcode`) against the printer model, which starts
+hot. Its result is a CRC over the head position, the FDIR state and the
+layer verdicts, and an FDIR fault or layer defect counts as `detected`. Build
+the simulator for each configuration, then run the campaign:
+
+```bash
+bash util/build_printer_sim.sh 0 fi          # into ~/space-am-soc-fip0
+bash util/run_printer_fi.sh 0 20             # 20 faults per target, ~3.5 h
+```
+
+`run_printer_fi.sh` writes `results/fault_injection/fi_printer_C<n>.csv`.
+The results (29 Dec 2026, 20 per target on C0 to C4) are in
+`results/README.md`.
+
 ## Inspection model
 
 - `python3 util/inspect_ref.py check --seeds 4` compiles `sw/c/inspect/`
