@@ -14,6 +14,7 @@ fix:
 | [chip-printer-spec.md](chip-printer-spec.md) | The electrical interface: pins, signals, sensors, commands, telemetry, safety envelope |
 | [printer-checklist.md](printer-checklist.md) | Each target value, how to measure it on the machine, and the measured result |
 | [`data/printer_params.json`](../data/printer_params.json) | The values themselves, read by the firmware, the printer model and the CAD |
+| [`cad/printer_skeleton.py`](../cad/printer_skeleton.py) | Builds the CAD skeleton in Fusion from those values: frame, gantry, bed, build volume, chamber, motors, camera |
 | The paper, section "A Microgravity-Representative Ground Testbed" | Why the machine is built this way |
 
 Where a requirement has a value, it names the parameter in
@@ -107,7 +108,7 @@ laboratory testbed needs.
 |---|---|---|---|
 | PR-VAC-01 | The chamber shall be closed, and hold its working pressure through a print with the pump off. | `chamber_pressure` (1 mbar) | T (C1, C2) |
 | PR-VAC-02 | Every signal, power line and the filament shall cross the chamber wall through sealed feedthroughs. | Count from chip-printer-spec section 8 | I, T |
-| PR-VAC-03 | Only belts and the Bowden tube shall cross into the chamber for motion. | — | I |
+| PR-VAC-03 | Only belts and the Bowden tube shall cross into the chamber for motion. | TBC, conflicts with PR-ARC-03 (section 11, item 8) | I |
 | PR-VAC-04 | Materials inside the chamber should be chosen for low outgassing. | Not characterized (paper, Limitations) | R |
 | PR-VAC-05 | The chamber's pressure shall be readable at the start and end of each print. | Dial gauge; an electrical gauge may go on VAUX2 | I |
 
@@ -155,12 +156,13 @@ laboratory testbed needs.
 | 5 | Launch load case for PR-STR-02. | Printer | Preliminary design review |
 | 6 | Envelope, mass and power budget of the whole machine (PR-ENV-02). | Printer | Preliminary design review |
 | 7 | Orientations for PR-ENV-03. | Lead | Preliminary design review |
+| 8 | PR-ARC-03 and PR-VAC-03 conflict. With every motor outside, the A, B and Z shafts must cross the wall, and a belt cannot pass through a sealed wall. Choose sealed rotary feedthroughs (magnetically coupled, for example) or motors inside in sealed cans, then reword PR-VAC-03. The CAD skeleton shows the shafts crossing the lid and the floor. | Printer | Concept review |
 
 ## 12. Reviews
 
 | Review | When | Passes when |
 |---|---|---|
-| Concept review | Before CAD detail | This document agreed, items 2 and 4 closed, the CAD skeleton (frame, gantry, chamber outline) built from `printer_params.json` |
+| Concept review | Before CAD detail | This document agreed, items 2, 4 and 8 closed, the CAD skeleton (frame, gantry, chamber outline) built from `printer_params.json` |
 | Preliminary design review | Before ordering parts | Every requirement has a design answer; items 3, 5, 6 and 7 closed; bill of materials and budgets |
 | Critical design review | Before fabrication | Drawings, Fusion stress and thermal analysis for PR-STR-01 and PR-THM-04, and a verification plan for each T row |
 | Acceptance | After build | PR-ACC-01 passes on the machine, and the checklist is filled in |
@@ -170,3 +172,4 @@ laboratory testbed needs.
 | Date | Change |
 |---|---|
 | 29 Dec 2026 | Draft 1, from the interface spec, the checklist and the paper's testbed section. Values moved into `data/printer_params.json`. Open item 1 closed: the firmware's Z and E limits kept. |
+| 29 Dec 2026 | CAD skeleton built in Fusion from `printer_params.json` (`cad/printer_skeleton.py`). Open item 8 added: PR-ARC-03 and PR-VAC-03 conflict. |
