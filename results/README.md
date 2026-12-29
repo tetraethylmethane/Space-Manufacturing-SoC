@@ -238,3 +238,58 @@ CRC with the hooks on. The sample is too small for rates; the full-window
 software campaign is in `fault_injection/fi_inspect_sw.csv` and
 `doc/model-architecture.md` section 8. Files:
 `fault_injection/fi_inspect_C0.csv`, `fi_inspect_hooks_C0.csv`.
+
+### Printer firmware (29 Dec 2026)
+
+The same injector, with the core running the real printer firmware
+(`printer_fi`, `sw/c/printer`) through a one-layer job against the printer
+model (`jobs/fi_job.gcode`: home, heat, a 6 mm square, inspect, cool; 29.5 M
+cycles). The run's result is a CRC over the head position, the FDIR state
+and the layer verdicts, so a fault that misplaces the head or changes a
+verdict counts as wrong. 20 faults per target at random cycles and bits, the
+same faults (seed 1) in every configuration. The RAM target is any word of
+the firmware's data (`--ram-symbols '.*'`). *Detected* here also counts the
+firmware's own checks (FDIR and the layer check) catching the fault.
+
+Silent / detected / corrected, out of 20 per target:
+
+| Target | C0 | C1 | C2 | C3 | C4 |
+|---|---|---|---|---|---|
+| Register file | **1** / 4 / 0 | 0 / 8 / 0 | 0 / 8 / 0 | 0 / 8 / 0 | 0 / 0 / 14 |
+| Instruction register (ID stage) | 0 / 7 / 0 | 0 / 6 / 0 | 0 / 6 / 0 | 0 / 19 / 0 | 0 / 0 / 18 |
+| PC (ID stage) | 0 / 4 / 0 | 0 / 2 / 0 | 0 / 18 / 0 | 0 / 20 / 0 | 0 / 0 / 19 |
+| Data RAM | 0 / 0 / 0 | 0 / 0 / 20 | 0 / 0 / 20 | 0 / 0 / 20 | 0 / 0 / 20 |
+| **Total silent** | **1** | **0** | **0** | **0** | **0** |
+
+The rest of each row is masked. Every fault that ended in a reset (an
+alert, a trap or the watchdog) was recovered: the chip rebooted, the loader
+put the program back and the job finished with the right result. The 8
+faults the firmware caught itself (6 in C0, 1 each in C1 and C2) ended
+differently: FDIR raised a fault and halted or paused the job (its usual,
+safe response), so the print was left unfinished.
+
+Findings:
+
+- **The firmware masks far more than the synthetic workload.** Most of a
+  print is spent waiting on heaters and motion, so in C0 64 of 80 faults
+  changed nothing (the synthetic workload: 1,200 faults gave 287 silent).
+- **The one silent failure is a hang.** A register-file flip in C0 (cycle
+  12.8 M, register 22, bit 13) left the firmware running and kicking the watchdog
+  but never finishing the job, with nothing raised. From C1 the register-file
+  ECC flags the same faults.
+- **The firmware's own checks catch some faults on C0**, 6 of 80, and stop
+  the job safely. From C1 the hardware catches most of these first and
+  recovers them with a reset, so the job finishes.
+- **The ladder behaves as on the synthetic workload**: the PC check covers
+  the PC from C2, lockstep adds the instruction register in C3, and voting
+  in C4 corrects 71 of 80 with no reset. Data RAM ECC corrects every flip
+  from C1, although in C0 the same 20 flips changed nothing.
+
+Limits: 20 faults per target is a small sample. No silent failure in 80
+faults bounds the rate for one configuration below about 3.7 % (95 %
+confidence); none in the 320 faults on C1–C4 bounds it below about 0.9 %.
+One job, one layer, and the same four targets as above.
+
+Files: `fault_injection/fi_printer_C<n>.csv`. Reproduce with
+`util/run_printer_fi.sh <n>` (see `doc/testing.md`; about 3.5 hours per
+configuration on four cores, C4 about 6).
