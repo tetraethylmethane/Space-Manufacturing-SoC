@@ -92,6 +92,15 @@
 // set point for DROP_S is a fault (heater or sensor come loose).
 #define DROP_C 15
 #define DROP_S 30
+// Lowering a set point: the controller's reference falls no faster than
+// this, in hundredths of a degree per second. Set below the rate at which
+// each heater cools by itself, the heater stays in control and the
+// temperature does not dip below the new set point; in vacuum such a dip on
+// the hot end weakened the bond between layers. Tune on the machine
+// (checklist H9).
+#define DOWN_HOT_CS 120
+#define DOWN_BED_CS 10
+#define DOWN_CHAMBER_CS 1
 
 // -------------------------------------------------------------- camera ---
 #define CAM_W 320

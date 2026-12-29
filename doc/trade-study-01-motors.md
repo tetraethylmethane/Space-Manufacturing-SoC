@@ -103,7 +103,18 @@ paper and the CAD.
 B is not recommended. It is cheap, but it puts a wearing leak into the
 budget of section 2, and it is no more representative than A.
 
-**Test to decide.** In a chamber at 1 mbar, mount one NEMA 17 on the planned
+**Contamination.** In vacuum printing tests, the molecular contamination
+measured came mostly from the printer's own components rather than from the
+polymer (Quinn et al., CEAS Space Journal, 2021). With C, the motors become
+the largest such source inside the chamber, so their grease and insulation
+must be chosen for vacuum: bearings relubricated with a vacuum grease, and
+wire insulation and varnish with a known outgassing record (ASTM E595 values
+where they exist). This narrows the gap between C and D. If the planned
+motors cannot be prepared this way, D is the version of C to quote.
+
+**Test to decide.** In a chamber at the sweep's lowest pressure, 10⁻³ mbar
+(PR-VAC-06), where gas conduction no longer helps and cooling is at its
+worst, mount one NEMA 17, prepared as above, on the planned
 bracket, bolted to a plate held at the wall's working temperature. Run it at
 the planned current on a duty cycle like a print, for 4 h. Record the case
 temperature with a thermocouple, and the torque margin by commanding the
@@ -116,8 +127,8 @@ firmware's maximum acceleration against the expected load at the end.
 ## 6. If C is chosen
 
 - PR-ARC-03: "Every motor inside the chamber shall be cooled by conduction
-  to the chamber wall, run at a current set for the load, and have its case
-  temperature measured."
+  to the chamber wall, run at a current set for the load, use grease and
+  insulation chosen for vacuum, and have its case temperature measured."
 - PR-VAC-03: "Only electrical conductors and the filament shall cross the
   chamber wall."
 - PR-VAC-01: add the print time and the allowed pressure rise.
@@ -133,3 +144,4 @@ firmware's maximum acceleration against the expected load at the end.
 | Date | Change |
 |---|---|
 | 29 Dec 2026 | Draft. |
+| 29 Dec 2026 | Contamination from the printer's own parts (option C needs vacuum grease and insulation); the deciding test moved to 10⁻³ mbar, the sweep's lowest pressure. |

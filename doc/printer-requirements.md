@@ -101,6 +101,8 @@ laboratory testbed needs.
 | PR-THM-04 | The hot end's heat shall be conducted off the moving carriage by one of the options in the paper's Table "Options for Removing Heat From the Moving Hot End". | Choice TBD (section 11, item 3) | A, T |
 | PR-THM-05 | Multi-layer insulation shall surround the hot zone, and the hot parts shall stand off the frame on low-conductance standoffs (G10 or PEEK). | — | I |
 | PR-THM-06 | The inner wall emissivity shall be known, since it sets the part's cooling. | TBD | T |
+| PR-THM-07 | The cold side of the hot end's heat break shall be cooled by conduction, and stay below the filament's glass transition temperature with a margin through a whole print at working pressure. | Margin TBD per material (checklist H10). Without air the filament softens above the melt zone and jams: the failure most reported for extrusion in vacuum | T (H10) |
+| PR-THM-08 | Lowering a heater's set point shall not raise a fault or take the temperature below the new set point. | `setpoint_down_hot`, `setpoint_down_bed`, `setpoint_down_chamber`: the controller's reference falls no faster than these. In vacuum a dip on the hot end weakened the bond between layers | T (H9; in simulation, `util/run_printer_step.sh`) |
 
 ## 7. Chamber and vacuum
 
@@ -110,7 +112,8 @@ laboratory testbed needs.
 | PR-VAC-02 | Every signal, power line and the filament shall cross the chamber wall through sealed feedthroughs. | Count from chip-printer-spec section 8 | I, T |
 | PR-VAC-03 | Only belts and the Bowden tube shall cross into the chamber for motion. | TBC, conflicts with PR-ARC-03 (section 11, item 8) | I |
 | PR-VAC-04 | Materials inside the chamber should be chosen for low outgassing. | Not characterized (paper, Limitations) | R |
-| PR-VAC-05 | The chamber's pressure shall be readable at the start and end of each print. | Dial gauge; an electrical gauge may go on VAUX2 | I |
+| PR-VAC-05 | The chamber's pressure shall be measured by an electrical gauge throughout each print and logged with the telemetry. | A gauge with an analogue output on VAUX2, scaled to 0–1 V (spec 3); the dial gauge stays as a check | T (C4) |
+| PR-VAC-06 | The chamber shall reach the lowest pressure of the sweep, so that the same job can be printed at ambient pressure, at working pressure and at that pressure. Below working pressure the pump may run during a print. | `chamber_pressure_min` (10⁻³ mbar). Layer bonding in vacuum kept improving down to it, so 1 mbar alone understates the effect | T (C3) |
 
 ## 8. Layer camera and inspection
 
@@ -144,6 +147,7 @@ laboratory testbed needs.
 | PR-ENV-02 | The printer shall fit through a standard laboratory door and on one bench. | Envelope TBD | I |
 | PR-ENV-03 | The printer shall print upright and on its side, to check that nothing depends on gravity's direction. | Orientations TBD | T |
 | PR-ACC-01 | The machine shall pass the four-layer job that the firmware passes against the printer model (`sw/c/printer/jobs/sil_job.gcode`): every layer inspected and judged good, nothing lost. | — | T |
+| PR-ACC-02 | Specimens for strength across the layers shall be printed at ambient pressure, at `chamber_pressure` and at `chamber_pressure_min`, from one filament lot with the same recorded settings, and tested. | Checklist P1 | T |
 
 ## 11. Open items
 
@@ -151,7 +155,7 @@ laboratory testbed needs.
 |---|---|---|---|
 | 1 | *Closed 29 Dec 2026.* Z and E limits disagreed: the spec and checklist gave Z 5 mm/s and 100 mm/s², E 25 mm/s; the firmware used Z 10 mm/s and 200 mm/s², E 30 mm/s. The firmware values were kept. | Printer, Firmware | Done |
 | 2 | Tolerances for PR-MOT-02, PR-MOT-04 and PR-MOT-07. | Printer, Vision | Concept review |
-| 3 | Hot-end heat path (PR-THM-04): strap, heat pipe or fluid loop, from conductance modelling and drag on a one-axis rig. | Printer | Before fabrication |
+| 3 | Hot-end heat path (PR-THM-04): strap, heat pipe or fluid loop, from conductance modelling and drag on a one-axis rig. The chosen path must also keep the heat break's cold side cool enough for PR-THM-07. | Printer | Before fabrication |
 | 4 | Camera inside the chamber, or outside behind a window (PR-CAM-06). | Printer, Vision | Concept review |
 | 5 | Launch load case for PR-STR-02. | Printer | Preliminary design review |
 | 6 | Envelope, mass and power budget of the whole machine (PR-ENV-02). | Printer | Preliminary design review |
@@ -173,3 +177,4 @@ laboratory testbed needs.
 |---|---|
 | 29 Dec 2026 | Draft 1, from the interface spec, the checklist and the paper's testbed section. Values moved into `data/printer_params.json`. Open item 1 closed: the firmware's Z and E limits kept. |
 | 29 Dec 2026 | CAD skeleton built in Fusion from `printer_params.json` (`cad/printer_skeleton.py`). Open item 8 added: PR-ARC-03 and PR-VAC-03 conflict. |
+| 29 Dec 2026 | From the published vacuum-printing results: PR-THM-07 (heat break cooled by conduction), PR-THM-08 (lowering a set point without a dip), PR-VAC-05 now an electrical gauge, PR-VAC-06 (sweep down to 10⁻³ mbar) and PR-ACC-02 (strength across the layers at three pressures). |

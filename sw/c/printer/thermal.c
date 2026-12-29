@@ -19,9 +19,15 @@ typedef struct {
   int32_t limit_c;
   int32_t rise_s;
   int32_t kp;       // duty (1/256) per degree
+  int32_t down;     // reference fall per control tick, hundredths
   int32_t target;   // tenths of a degree, 0 = off
+  int32_t ref;      // the controller's reference, hundredths: ramps down
+                    // to a lower target, jumps up to a higher one
+  int32_t ceil;     // runaway limit base, tenths: the target, or while
+                    // cooling to it the lowest temperature since the change
   int32_t temp;     // tenths, -1 before the first reading
-  int32_t integ;    // integral, duty / 16
+  int32_t integ;    // integral of the error in tenths; duty = integ / 160
+  int32_t duty;     // the last output, 0 to PWM_TOP + 1
   // Checks.
   int holding;          // has reached the band since the set point changed
   uint32_t settled_s;   // seconds in band so far
@@ -31,9 +37,9 @@ typedef struct {
 } heater_t;
 
 static heater_t heaters[HEATERS] = {
-    {CH_HOT, MAX_HOT_C, RISE_HOT_S, 8, 0, -1, 0, 0, 0, 0, 0, 0},
-    {CH_BED, MAX_BED_C, RISE_BED_S, 16, 0, -1, 0, 0, 0, 0, 0, 0},
-    {CH_CHAMBER, MAX_CHAMBER_C, RISE_CHAMBER_S, 16, 0, -1, 0, 0, 0, 0, 0, 0},
+    {CH_HOT, MAX_HOT_C, RISE_HOT_S, 8, DOWN_HOT_CS / 4, 0, 0, 0, -1, 0, 0, 0, 0, 0, 0, 0},
+    {CH_BED, MAX_BED_C, RISE_BED_S, 16, DOWN_BED_CS, 0, 0, 0, -1, 0, 0, 0, 0, 0, 0, 0},
+    {CH_CHAMBER, MAX_CHAMBER_C, RISE_CHAMBER_S, 16, DOWN_CHAMBER_CS, 0, 0, 0, -1, 0, 0, 0, 0, 0, 0, 0},
 };
 
 static spi_t spi;
@@ -60,7 +66,14 @@ int thermal_set(int heater, int32_t celsius) {
   heater_t *h = &heaters[heater];
   if (celsius < 0 || celsius > h->limit_c) return -1;
   if (shut && celsius) return -1;
-  h->target = celsius * 10;
+  int32_t t = celsius * 10;
+  // Up, or from off: the reference jumps. Down: it ramps from where it is,
+  // and the whole present output moves into the integral (bumpless), so the
+  // heater keeps the higher set point's power until the ramp ends.
+  if (t >= h->target || !h->target) h->ref = t * 10;
+  else h->integ = 160 * h->duty;
+  h->ceil = (h->temp > t) ? h->temp : t;
+  h->target = t;
   h->holding = 0;
   h->settled_s = 0;
   h->rise_ref = h->temp;
@@ -81,21 +94,33 @@ int thermal_settled(int heater) {
   return h->target == 0 || h->settled_s >= SETTLE_S;
 }
 
-// PI with anti-windup: the integral runs only while the output is not
-// saturated.
+// PI on the error in tenths of a degree, from the ramped reference. The
+// integral runs only while the output is not saturated (anti-windup) and is
+// held while the reference ramps down, so it ends the ramp at the higher
+// set point's duty (see thermal_set) and the temperature reaches the lower
+// one from above.
 static void control(heater_t *h) {
   if (!h->target || shut) {
     pwm_out(h->ch, 0);
     return;
   }
-  int32_t e = (h->target - h->temp) / 10;
-  int32_t u = h->kp * e + h->integ / 16;
-  if (u > 0 && u < PWM_TOP + 1) {
+  int ramping = 0;
+  if (h->ref > h->target * 10) {
+    h->ref -= h->down;
+    if (h->ref < h->target * 10) h->ref = h->target * 10;
+    ramping = 1;
+  }
+  int32_t e = h->ref / 10 - h->temp;
+  int32_t u = h->kp * e / 10 + h->integ / 160;
+  if (!ramping && u > 0 && u < PWM_TOP + 1) {
     h->integ += e;
     if (h->integ < 0) h->integ = 0;
-    if (h->integ > 16 * (PWM_TOP + 1)) h->integ = 16 * (PWM_TOP + 1);
-    u = h->kp * e + h->integ / 16;
+    if (h->integ > 160 * (PWM_TOP + 1)) h->integ = 160 * (PWM_TOP + 1);
+    u = h->kp * e / 10 + h->integ / 160;
   }
+  if (u < 0) u = 0;
+  if (u > PWM_TOP + 1) u = PWM_TOP + 1;
+  h->duty = u;
   pwm_out(h->ch, u);
 }
 
@@ -103,7 +128,10 @@ static void control(heater_t *h) {
 static void check(int i) {
   heater_t *h = &heaters[i];
   if (h->temp < 0) return;
-  if (h->temp > h->limit_c * 10 || (h->target && h->temp > h->target + OVERSHOOT_C * 10)) {
+  // After a lower set point the limit follows the temperature down, so a
+  // heater cooling to it is not taken for a runaway.
+  if (h->temp < h->ceil) h->ceil = h->temp > h->target ? h->temp : h->target;
+  if (h->temp > h->limit_c * 10 || (h->target && h->temp > h->ceil + OVERSHOOT_C * 10)) {
     fdir_fault(FAULT_OVER_TEMP, i);
     return;
   }
@@ -162,6 +190,9 @@ static void telemetry(void) {
   tel_begin('T');
   for (int i = 0; i < HEATERS; i++) tel_tenths(heaters[i].temp);
   tel_int(xadc_temp_mc(XADC_BASE) / 1000);
+  // Chamber pressure: the gauge's raw code (VAUX2); the host converts it,
+  // since the curve belongs to the gauge (spec 3, checklist C4).
+  tel_int((int32_t)xadc_code(XADC_BASE, XADC_VAUX(2)));
   tel_end();
   tel_errors();
 }

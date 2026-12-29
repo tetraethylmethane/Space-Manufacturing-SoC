@@ -119,13 +119,13 @@ There are no fans: the chamber runs at 1 mbar.
 | Acoustic | piezo contact disc | XADC aux input | VAUX1 | 10 kHz in bursts | 0–1 V, biased 0.5 V | — |
 | Chamber humidity, gas temperature | BME280 | I²C | 0x76 | 1 Hz | — | — |
 | Off-gassing | MQ-135 | XADC aux input | VAUX9 | 1 Hz | 0–1 V after a 5:1 divider | 2 × the reading at print start |
-| Chamber pressure | dial gauge | read by hand at the start and end of each print | VAUX2 kept for a gauge with an electrical output | — | — | — |
+| Chamber pressure | gauge with an analogue output (Pirani type, to reach 10⁻³ mbar), scaled to 0–1 V; the dial gauge stays as a check | XADC aux input | VAUX2 | 1 Hz, raw code in the T record | 10⁻³–1000 mbar | — |
 | Controller power | INA226 | I²C | 0x40 | 10 Hz | — | — |
 | Die temperature, FPGA supplies | XADC internal | — | — | continuous | 1.0 V / 1.8 V ± 5 % | out of range |
 
 I²C runs at 400 kHz on one bus (section 8), shared with the camera's SCCB. The addresses above do not
 clash. The BME280 cannot read 1 mbar (its range starts at 300 hPa), so chamber
-pressure needs its own gauge reading; see 7.7.
+pressure needs its own gauge; see 7.7.
 
 ### 3.1 Layer camera: resolution and windowed capture
 
@@ -191,7 +191,7 @@ Nothing runs from an interrupt, so a stuck loop stops the kicks (section 5).
 |---|---|
 | `gcode.c` | Parses one line into a command; host-tested (`test/gcode_test.c`) |
 | `planner.c` | Millimetres to motor steps through CoreXY; soft limits; feed and step-rate limits; homing (fast, back off 2 mm, slow); park and unpark. One move at a time on a trapezoidal speed profile (1000 mm/s² in X and Y, 200 in Z, from 10 mm/s), fed to the motion queues in 2 ms slices with every axis in step; no look-ahead yet, so every move starts and ends slow |
-| `thermal.c` | Thermocouples at 4 Hz, thermistors at 1 Hz, PI with anti-windup, the firmware checks of section 5, T and E records |
+| `thermal.c` | Thermocouples at 4 Hz, thermistors at 1 Hz, PI with anti-windup, the firmware checks of section 5, T and E records. A lower set point is approached on a ramp (`DOWN_*_CS`) with the integral held, so the temperature does not dip below it; `util/run_printer_step.sh` checks this against the printer model |
 | `layer.c` | The layer change: lift and park clear of the camera, capture with the LED ring, classical check against the path from the G-code, decide, L record, return |
 | `fdir.c` | Fault reactions and F records: a safety fault turns every heater off, aborts motion and halts; a print fault pauses with the head parked |
 | `telemetry.c` | Record formatting and time since reset |
@@ -222,7 +222,7 @@ software fault cannot remove it.
 
 | Hazard | Hardware (no software involved) | Firmware |
 |---|---|---|
-| Heater over-temperature | Bimetallic cutout in series with the heater supply; emergency stop | Cut the heater above the maximum temperature (2.2); thermal-runaway check: temperature not rising while heating, or falling while holding |
+| Heater over-temperature | Bimetallic cutout in series with the heater supply; emergency stop | Cut the heater above the maximum temperature (2.2); thermal-runaway check: temperature not rising while heating, falling while holding, or more than 15 °C above the set point (after a set point is lowered, above the lowest temperature reached on the way down) |
 | Heater stuck on after a crash | Heater watchdog (`0x1001_1000`): heater channels are on only while it is armed and kicked; it cannot be disabled once enabled, and a wrong kick value trips it | Kick from the control loop, not from an interrupt, so a stuck loop stops the kicks; timeout 1 s |
 | Bed or chamber over-temperature, open or shorted thermistor | Thermal interlock (`0x1001_4000`): bed and chamber heaters are off while their thermistor reading is outside its window or stale, and every heater while the die is outside −40 to 85 °C; windows locked once armed | Set the windows from the thermistor circuit before arming (checklist S7) |
 | Firmware hung or corrupted | System watchdog (`0x1001_5000`): resets the SoC if not kicked for 2 s, on a bad kick, and on an Ibex major alert; the reset turns every heater and motor off | Kick from the main loop; at start-up read CAUSE and report it (`F` record) |
@@ -238,13 +238,13 @@ time in milliseconds since reset, so logs from different runs line up.
 
 | Tag | Fields after the time | Rate |
 |---|---|---|
-| `T` | hot end °C, bed °C, chamber °C, die °C | 1 Hz |
+| `T` | hot end °C, bed °C, chamber °C, die °C, chamber pressure as the gauge's raw XADC code (0–4095; the host converts it with the gauge's curve, checklist C4) | 1 Hz |
 | `P` | A, B, Z, E positions in steps | on each move end |
 | `L` | layer number, classifier class, confidence, classical-check verdict, action, then the classical check's coverage (%), stray pixel count and the share of the path that rose (%) | once per layer |
 | `F` | fault code, detail | when it happens |
 | `E` | the 15 error counters (`0x1001_0000`), then the system watchdog's RESETS and CAUSE | 1 Hz |
 
-Example: `T,123450,215.5,90.0,60.2,41`
+Example: `T,123450,215.5,90.0,60.2,41,1840`
 
 ## 7. Open items found while drafting
 
@@ -270,7 +270,11 @@ are fixed in the chip or decided; item 9 is open.
 7. **Chamber pressure.** Decided 20 Nov: the dial gauge in the parts list
    stays, read by hand at the start and end of each print, since the pump is
    off while printing and the pressure changes slowly. AIN2 (VAUX2) is kept
-   free for a gauge with an electrical output if one is added.
+   free for a gauge with an electrical output if one is added. Changed
+   29 Dec: an electrical gauge is added on VAUX2 and logged in the T record,
+   because the pressure sweep now goes down to 10⁻³ mbar (printer
+   requirements PR-VAC-05, PR-VAC-06). VAUX2 is already in the XADC's
+   `AuxMask`, so the chip needs no change.
 8. **I²C hang on a stuck bus.** Fixed 20 Nov: hardware TIMEOUT (25 ms by
    default); the controller releases the bus and reports it.
 9. **Camera resolution.** Open, 23 Dec: a whole-bed view at 320×240 is too
@@ -306,7 +310,7 @@ are not available. Needed: 47 signals. Spare: 1.
 | Chamber NTC (VAUX8 P/N) | JA2_P/N | B14/A14 | 3/4 | |
 | MQ-135 (VAUX9 P/N) | JA3_P/N | E12/D12 | 30/29 | Divide its 0–5 V output to 1 V |
 | Piezo (VAUX1 P/N) | JB1_P/N | B15/A15 | 10/11 | Biased to 0.5 V |
-| Chamber pressure (VAUX2 P/N) | JB2_P/N | B17/A17 | 12/13 | Reserved for item 7 |
+| Chamber pressure (VAUX2 P/N) | JB2_P/N | B17/A17 | 12/13 | Pressure gauge output, divided to 1 V (item 7) |
 | I²C SCL / SDA | JA4_P/N | C13/C14 | 28/27 | Camera SCCB shares this bus |
 | HX711 SCK / DOUT | JB3_P/N | B16/A16 | 21/20 | |
 | Endstop X / Y | JB4_P/N | C17/B18 | 19/18 | Pull-up; analogue-capable (VAUX10) if needed |
@@ -372,3 +376,4 @@ own channel, and the firmware had to home X and Y by polling.)
 | 26 Dec 2026 | Section 2.1 and 8: the motion block's CoreXY mode stops both motors on the X and Y endstops; the firmware no longer homes X and Y by polling. |
 | 28 Dec 2026 | Section 4: `M24` (resume) and the `;END` marker; section 4.1, the printer firmware; section 6: the L record's two classical-check fields, and the E record carries all 15 error counters. Motion: the CoreXY endstop compare made signed (homing that triggered at coordinate 0 ran through the endstop). Later the same day: section 4.1, acceleration in the planner and the height map in the layer check; section 6, the L record's third field. |
 | 29 Dec 2026 | Section 2.1: Z 10 mm/s and 200 mm/s², E 30 mm/s, the values the firmware uses (were 5 mm/s, 100 mm/s² and 25 mm/s). The values are now kept in `data/printer_params.json`; the printer's requirements are in [printer-requirements.md](printer-requirements.md). |
+| 29 Dec 2026 | Section 3 and item 7: an electrical pressure gauge on VAUX2; section 6: the T record carries its raw code. Section 4.1: a lower set point is reached on a ramp, without a dip; section 5: the runaway check after a set point is lowered (before, lowering the hot end by more than 15 °C was taken for a runaway). |

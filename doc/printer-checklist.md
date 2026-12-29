@@ -39,6 +39,8 @@ blank rather than guess.
 | H6 | Control rates | PID at 4 Hz (hot end), 1 Hz (bed, chamber); PWM 10 Hz | Firmware, PWM prescaler | Tune the PID on the machine; record the gains here | | |
 | H7 | Bimetallic cutout temperature | Above H4 for each heater | Hardware, in series with the supply | Part rating; check it opens | | |
 | H8 | Emergency stop | Cuts the heater supply | Hardware | Press it while heating | | |
+| H9 | Set-point fall rate, hot end / bed / chamber | 1.2 / 0.1 / 0.01 °C/s | Firmware `DOWN_*_CS` (PR-THM-08) | At working pressure, let each heater cool freely from its working temperature and record its rate; set the fall rate below it. Then lower each set point by 20 °C: no fault, and no dip below the new set point | | |
+| H10 | Heat-break cold side | Below the filament's glass transition, margin TBD | Hot end heat path (PR-THM-07, open item 3) | Thermocouple on the cold side through a 4 h print at working pressure, for each material | | |
 
 ## Sensors
 
@@ -81,5 +83,13 @@ lens or lighting cannot be used for training.
 
 | # | Value | Target | Used by | How to check | Measured / decided | Who, date |
 |---|---|---|---|---|---|---|
-| C1 | Working pressure | 1 mbar, pump off while printing | Thermal design (no fans) | Dial gauge at the start and end of a print | | |
-| C2 | Pressure rise during a print | Small enough to leave the pump off | Spec section 7, item 7 | Dial gauge readings over a long print | | |
+| C1 | Working pressure | 1 mbar, pump off while printing | Thermal design (no fans) | Electrical gauge through the print; dial gauge at the start and end | | |
+| C2 | Pressure rise during a print | Small enough to leave the pump off | Spec section 7, item 7 | Electrical gauge over a long print | | |
+| C3 | Lowest pressure of the sweep | 10⁻³ mbar | Pressure sweep (PR-VAC-06, PR-ACC-02) | Pump down with the printer cold, then with the heaters at working temperature; record the lowest steady reading | | |
+| C4 | Pressure gauge on VAUX2 | Its output scaled to 0–1 V; the code-to-mbar curve recorded | Telemetry T record (raw code), host | Record the gauge's part number and divider; compare its reading with the dial gauge at ambient and at 1 mbar | | |
+
+## Process tests
+
+| # | Value | Target | Used by | How to check | Measured / decided | Who, date |
+|---|---|---|---|---|---|---|
+| P1 | Strength across the layers at three pressures | Ambient, 1 mbar and the C3 pressure | PR-ACC-02; the paper's representativeness claim | Print upright tensile specimens (load across the layers) at each pressure, from one filament lot with the same recorded settings; test them and record the strengths | | |

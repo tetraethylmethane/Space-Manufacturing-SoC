@@ -1,7 +1,9 @@
 # Printer firmware. `printer` runs on the board and takes the job from the
 # host over the UART. `printer_job_sil` runs the job in jobs/sil_job.gcode
 # against the printer model (util/run_printer_job.sh); `printer_fi` runs
-# jobs/fi_job.gcode for the fault campaign (util/fault_campaign.py).
+# jobs/fi_job.gcode for the fault campaign (util/fault_campaign.py);
+# `printer_step_sil` runs jobs/step_job.gcode, a hot-end set-point step
+# (util/run_printer_step.sh).
 set(PRINTER_SRCS main.c gcode.c thermal.c planner.c layer.c fdir.c telemetry.c)
 
 option(PRINTER_CLASSIFIER
@@ -27,11 +29,17 @@ function(printer_job gcode dir)
 endfunction()
 printer_job(sil_job.gcode sil)
 printer_job(fi_job.gcode fi)
+printer_job(step_job.gcode step)
 
 add_executable(printer_job_sil ${PRINTER_SRCS})
 target_link_libraries(printer_job_sil common_simout)
 target_compile_definitions(printer_job_sil PRIVATE PRINTER_SIL)
 target_include_directories(printer_job_sil PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/sil")
+
+add_executable(printer_step_sil ${PRINTER_SRCS})
+target_link_libraries(printer_step_sil common_simout)
+target_compile_definitions(printer_step_sil PRIVATE PRINTER_SIL)
+target_include_directories(printer_step_sil PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/step")
 
 add_executable(printer_fi ${PRINTER_SRCS})
 target_link_libraries(printer_fi common_simout)
