@@ -277,6 +277,14 @@ record or `error` answer appears, and the model puts the head where the job
 left it with nothing lost. CI runs it, with the parser's host test
 (`sw/c/printer/test/gcode_test.c`).
 
+`printer_step_sil` runs `jobs/step_job.gcode`: the hot end heats to 220 °C
+and is lowered to 200 °C (`bash util/run_printer_step.sh`, about a minute).
+It passes when no fault is raised and the temperature does not dip below the
+new set point by more than 1 °C. Before the ramp (29 Dec 2026) the firmware
+halted here with `over_temp`, because the runaway limit moved to the new set
+point at once; now the hot end settles 0.7 °C above 200 °C and never goes
+below it. CI runs it.
+
 Results (28 Dec 2026, with acceleration and the height check):
 
 | Run | What the firmware did |

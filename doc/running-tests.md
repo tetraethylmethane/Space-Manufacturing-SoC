@@ -352,6 +352,17 @@ The G-code parser also has a host test, which takes a second:
 gcc -Wall -Werror -I sw/c/printer sw/c/printer/gcode.c sw/c/printer/test/gcode_test.c && ./a.out
 ```
 
+Lowering a set point has its own job (`sw/c/printer/jobs/step_job.gcode`,
+about a minute): the hot end heats to 220 °C and is lowered to 200 °C.
+
+```bash
+bash util/run_printer_step.sh
+```
+
+It ends with `run_printer_step: PASS` when lowering the set point raised no
+fault and the hot end did not dip below 200 °C by more than 1 °C
+(`MAX_DIP_C`); it prints the dip it measured from `printer_trace.csv`.
+
 ### 3.12 Sending a job to the real printer
 
 On the board, the firmware (`printer` image, built by `util/build_sw.sh`)

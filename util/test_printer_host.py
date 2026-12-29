@@ -41,7 +41,7 @@ class FakeChip:
         if self.paused:
             self.out.append(b'error: paused\n')
             return
-        self.out += [b'T,1000,200.0,60.0,35.0,40\n']
+        self.out += [b'T,1000,200.0,60.0,35.0,40,2048\n']
         self.out += [s.encode() + b'\n' for s in self.script.get(line, ['ok'])]
         if line == self.pause_after:
             self.paused = True

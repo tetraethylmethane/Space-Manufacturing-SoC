@@ -142,3 +142,6 @@ jobs:
 
       - name: Run the printer firmware on its job against the printer model
         run: bash util/run_printer_job.sh
+
+      - name: Lower the hot end's set point against the printer model
+        run: bash util/run_printer_step.sh

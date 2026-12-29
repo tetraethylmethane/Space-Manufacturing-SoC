@@ -31,7 +31,7 @@ import sys
 import time
 
 TAGS = {
-    'T': ['ms', 'hotend_c', 'bed_c', 'chamber_c', 'die_c'],
+    'T': ['ms', 'hotend_c', 'bed_c', 'chamber_c', 'die_c', 'pressure_code'],
     'P': ['ms', 'a', 'b', 'z', 'e'],
     'L': ['ms', 'layer', 'net_class', 'confidence', 'check', 'action', 'coverage', 'stray', 'raised'],
     'F': ['ms', 'code', 'name', 'detail'],

@@ -40,6 +40,12 @@
      "checks": [["sw/c/printer/config.h", "#define MAX_CHAMBER_C (\\d+)"]]},
     {"id": "min_extrude_temp", "value": 170, "unit": "degC", "status": "decided", "source": "spec 4.1",
      "checks": [["sw/c/printer/config.h", "#define MIN_EXTRUDE_C (\\d+)"], ["dv/verilator/printer_model.sv", "MinExtrudeC = ([\\d.]+)"]]},
+    {"id": "setpoint_down_hot", "value": 1.2, "unit": "degC/s", "status": "target", "source": "requirements PR-THM-08, checklist H9", "note": "below the hot end's natural cooling rate in vacuum; tune on the machine",
+     "checks": [["sw/c/printer/config.h", "#define DOWN_HOT_CS (\\d+)", 100]]},
+    {"id": "setpoint_down_bed", "value": 0.1, "unit": "degC/s", "status": "target", "source": "requirements PR-THM-08, checklist H9", "note": "as setpoint_down_hot",
+     "checks": [["sw/c/printer/config.h", "#define DOWN_BED_CS (\\d+)", 100]]},
+    {"id": "setpoint_down_chamber", "value": 0.01, "unit": "degC/s", "status": "target", "source": "requirements PR-THM-08, checklist H9", "note": "as setpoint_down_hot",
+     "checks": [["sw/c/printer/config.h", "#define DOWN_CHAMBER_CS (\\d+)", 100]]},
 
     {"id": "cam_window_w", "value": 320, "unit": "px", "status": "decided", "source": "spec 3.1",
      "checks": [["sw/c/printer/config.h", "#define CAM_W (\\d+)"], ["dv/verilator/printer_model.sv", "CamW = (\\d+)"]]},
@@ -49,6 +55,7 @@
      "checks": [["sw/c/printer/config.h", "#define CAM_PX_MM (\\d+)"], ["dv/verilator/printer_model.sv", "PxPerMm = ([\\d.]+)"]]},
 
     {"id": "chamber_pressure", "value": 1, "unit": "mbar", "status": "target", "source": "spec 2.3, checklist C1", "note": "pump off while printing"},
+    {"id": "chamber_pressure_min", "value": 0.001, "unit": "mbar", "status": "target", "source": "requirements PR-VAC-06, checklist C3", "note": "lowest point of the pressure sweep; vacuum FFF studies found layer bonding still improving down to this; pump choice TBC"},
     {"id": "heater_wdt_timeout", "value": 1, "unit": "s", "status": "target", "source": "spec 5, checklist R1"},
     {"id": "system_wdt_timeout", "value": 2, "unit": "s", "status": "target", "source": "spec 5, checklist R3"},
     {"id": "max_retries", "value": 3, "unit": "layers", "status": "decided", "source": "spec 4.1, checklist R4",

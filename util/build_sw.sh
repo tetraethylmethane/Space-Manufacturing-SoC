@@ -3,14 +3,14 @@
 # hello_world (sw/c/build/demo/hello_world/demo.vmem) and the peripheral test
 # (sw/c/build/tests/periph_test.vmem), and a 40 MHz set for the hardened
 # builds and a 35 MHz set for C4; the same for the printer firmware
-# (sw/c/build/printer/printer.vmem). Also builds periph_test_sim, printer_sil
-# and printer_job_sil for Verilator.
+# (sw/c/build/printer/printer.vmem). Also builds periph_test_sim, printer_sil,
+# printer_job_sil and printer_step_sil for Verilator.
 set -euo pipefail
 export PATH="$HOME/tools/rv32/bin:$HOME/.local/bin:$PATH"
 cd "$(dirname "$0")/.."
 cmake -S sw/c -B sw/c/build -DCMAKE_BUILD_TYPE=Release >/dev/null
 cmake --build sw/c/build --target demo periph_test periph_test_sim fi_workload reload_test sem_campaign \
-  printer_sil printer printer_job_sil -j"$(nproc)"
+  printer_sil printer printer_job_sil printer_step_sil -j"$(nproc)"
 for elf in sw/c/build/demo/hello_world/demo sw/c/build/tests/periph_test sw/c/build/tests/sem_campaign \
            sw/c/build/printer/printer; do
   riscv32-unknown-elf-objcopy -O binary "$elf" "$elf.bin"
