@@ -20,8 +20,8 @@ blank rather than guess.
 | M2 | Steps per mm, Z | 400 | Firmware | 10 mm Z move, dial gauge or calipers | | |
 | M3 | Steps per mm of filament, E | 93 | Firmware | Mark filament 120 mm above the inlet, extrude 100 mm, measure what is left | | |
 | M4 | Microstepping | 16 (MS1, MS2 high) | Firmware, M1–M3 | Check the jumpers or straps on each TMC2209 | | |
-| M5 | Maximum speed, XY / Z / E | 100 / 5 / 25 mm/s | Firmware limits | Raise speed until steps are lost, keep a margin | | |
-| M6 | Maximum acceleration, XY / Z | 1,000 / 100 mm/s² | Firmware limits | As M5 | | |
+| M5 | Maximum speed, XY / Z / E | 100 / 10 / 30 mm/s | Firmware limits | Raise speed until steps are lost, keep a margin | | |
+| M6 | Maximum acceleration, XY / Z | 1,000 / 200 mm/s² | Firmware limits | As M5 | | |
 | M7 | Build volume and soft limits | 120 × 120 × 100 mm | Firmware soft limits | Home, then jog to each limit inside the chamber | | |
 | M8 | Endstop wiring | Normally closed to ground; reads triggered when open | Motion `CONFIG` (active high) | Read the motion ENDSTOP register with each switch pressed and with its wire unplugged | | |
 | M9 | Driver enable | One shared pin, active low | Motion `ENABLE` bit 0 | Motors hold torque only when enabled | | |

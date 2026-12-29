@@ -68,7 +68,7 @@ Mechanics (target):
 | Steps per mm, Z | 400 (T8 lead screw, 8 mm lead, 16 microsteps) |
 | Steps per mm of filament, E | 93 (direct gear, 16 microsteps); calibrate |
 | Microstepping | 16, set by the TMC2209 MS1/MS2 pins (both high); no driver UART, which saves pins |
-| Maximum speed / acceleration | XY 100 mm/s, 1,000 mm/s²; Z 5 mm/s, 100 mm/s²; E 25 mm/s |
+| Maximum speed / acceleration | XY 100 mm/s, 1,000 mm/s²; Z 10 mm/s, 200 mm/s²; E 30 mm/s |
 | Build volume and soft limits | 120 × 120 × 100 mm; confirm against the chamber |
 | Endstops | X, Y and Z minimum; mechanical switches, normally closed to ground, so a broken wire reads as triggered (`CONFIG` active high) |
 | Driver enable | One shared pin, active low (`ENABLE` bit 0) |
@@ -371,3 +371,4 @@ own channel, and the firmware had to home X and Y by polling.)
 | 23 Dec 2026 | Section 3.1: camera resolution and windowed capture, with target values for the camera's mount, view, focus and lighting; open item 9. |
 | 26 Dec 2026 | Section 2.1 and 8: the motion block's CoreXY mode stops both motors on the X and Y endstops; the firmware no longer homes X and Y by polling. |
 | 28 Dec 2026 | Section 4: `M24` (resume) and the `;END` marker; section 4.1, the printer firmware; section 6: the L record's two classical-check fields, and the E record carries all 15 error counters. Motion: the CoreXY endstop compare made signed (homing that triggered at coordinate 0 ran through the endstop). Later the same day: section 4.1, acceleration in the planner and the height map in the layer check; section 6, the L record's third field. |
+| 29 Dec 2026 | Section 2.1: Z 10 mm/s and 200 mm/s², E 30 mm/s, the values the firmware uses (were 5 mm/s, 100 mm/s² and 25 mm/s). The values are now kept in `data/printer_params.json`; the printer's requirements are in [printer-requirements.md](printer-requirements.md). |

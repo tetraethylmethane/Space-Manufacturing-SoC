@@ -1,0 +1,57 @@
+{
+  "about": "The printer's design values, in one place. The requirements (doc/printer-requirements.md), the interface spec (doc/chip-printer-spec.md), the firmware (sw/c/printer/config.h), the printer model (dv/verilator/printer_model.sv) and the CAD read them from here. util/check_printer_params.py checks that the firmware and the model agree with this file. status: target (chosen, not yet measured), measured (on the machine), decided (a design choice), open (not agreed yet). A check gives a file, a regular expression whose first group is the value, and an optional scale (value in the file = value here x scale).",
+  "params": [
+    {"id": "steps_mm_ab", "value": 80, "unit": "steps/mm", "status": "target", "source": "spec 2.1, checklist M1", "note": "GT2 belt, 20-tooth pulley, 1.8 deg motor, 16 microsteps",
+     "checks": [["sw/c/printer/config.h", "#define STEPS_MM_AB (\\d+)"], ["dv/verilator/printer_model.sv", "StepsPerMmAB = ([\\d.]+)"]]},
+    {"id": "steps_mm_z", "value": 400, "unit": "steps/mm", "status": "target", "source": "spec 2.1, checklist M2", "note": "T8 lead screw, 8 mm lead, 16 microsteps",
+     "checks": [["sw/c/printer/config.h", "#define STEPS_MM_Z (\\d+)"], ["dv/verilator/printer_model.sv", "StepsPerMmZ  = ([\\d.]+)"]]},
+    {"id": "steps_mm_e", "value": 93, "unit": "steps/mm", "status": "target", "source": "spec 2.1, checklist M3", "note": "calibrate on the machine",
+     "checks": [["sw/c/printer/config.h", "#define STEPS_MM_E (\\d+)"], ["dv/verilator/printer_model.sv", "StepsPerMmE  = ([\\d.]+)"]]},
+    {"id": "microsteps", "value": 16, "unit": "", "status": "decided", "source": "spec 2.1, checklist M4", "note": "TMC2209 MS1 and MS2 high"},
+
+    {"id": "build_x", "value": 120, "unit": "mm", "status": "target", "source": "spec 2.1, checklist M7",
+     "checks": [["sw/c/printer/config.h", "#define MAX_X_UM (\\d+)", 1000], ["dv/verilator/printer_model.sv", "MaxX = ([\\d.]+)"]]},
+    {"id": "build_y", "value": 120, "unit": "mm", "status": "target", "source": "spec 2.1, checklist M7",
+     "checks": [["sw/c/printer/config.h", "#define MAX_Y_UM (\\d+)", 1000], ["dv/verilator/printer_model.sv", "MaxY = ([\\d.]+)"]]},
+    {"id": "build_z", "value": 100, "unit": "mm", "status": "target", "source": "spec 2.1, checklist M7",
+     "checks": [["sw/c/printer/config.h", "#define MAX_Z_UM (\\d+)", 1000], ["dv/verilator/printer_model.sv", "MaxZ = ([\\d.]+)"]]},
+
+    {"id": "max_speed_xy", "value": 100, "unit": "mm/s", "status": "target", "source": "spec 2.1, checklist M5",
+     "checks": [["sw/c/printer/config.h", "#define MAX_FEED_XY (\\d+)", 60]]},
+    {"id": "max_speed_z", "value": 10, "unit": "mm/s", "status": "target", "source": "spec 2.1, checklist M5", "note": "was 5 mm/s in the spec; the firmware value kept (requirements open item 1, closed 29 Dec 2026)",
+     "checks": [["sw/c/printer/config.h", "#define MAX_FEED_Z (\\d+)", 60]]},
+    {"id": "max_speed_e", "value": 30, "unit": "mm/s", "status": "target", "source": "spec 2.1, checklist M5", "note": "for moves of E alone; was 25 mm/s in the spec; the firmware value kept (open item 1, closed 29 Dec 2026)",
+     "checks": [["sw/c/printer/config.h", "#define MAX_FEED_E (\\d+)", 60]]},
+    {"id": "accel_xy", "value": 1000, "unit": "mm/s^2", "status": "target", "source": "spec 2.1 and 4.1, checklist M6",
+     "checks": [["sw/c/printer/config.h", "#define ACCEL_XY (\\d+)"]]},
+    {"id": "accel_z", "value": 200, "unit": "mm/s^2", "status": "target", "source": "spec 2.1 and 4.1, checklist M6", "note": "was 100 mm/s^2 in spec 2.1; the firmware value kept (open item 1, closed 29 Dec 2026)",
+     "checks": [["sw/c/printer/config.h", "#define ACCEL_Z (\\d+)"]]},
+
+    {"id": "hot_end_power", "value": 40, "unit": "W", "status": "target", "source": "spec 2.2, checklist H1",
+     "checks": [["dv/verilator/printer_model.sv", "PHot = ([\\d.]+)"]]},
+    {"id": "bed_power_warmup", "value": 360, "unit": "W", "status": "target", "source": "spec 2.2, checklist H2", "note": "40 W hold in vacuum, 100 W in air; the model uses 100 W"},
+    {"id": "chamber_wall_power_max", "value": 80, "unit": "W", "status": "target", "source": "spec 2.2, checklist H3", "note": "25-80 W",
+     "checks": [["dv/verilator/printer_model.sv", "PCh  = ([\\d.]+)"]]},
+    {"id": "max_temp_hot_end", "value": 260, "unit": "degC", "status": "target", "source": "spec 2.2, checklist H4", "note": "hot end rated 300 degC",
+     "checks": [["sw/c/printer/config.h", "#define MAX_HOT_C (\\d+)"]]},
+    {"id": "max_temp_bed", "value": 100, "unit": "degC", "status": "target", "source": "spec 2.2, checklist H4",
+     "checks": [["sw/c/printer/config.h", "#define MAX_BED_C (\\d+)"]]},
+    {"id": "max_temp_chamber", "value": 70, "unit": "degC", "status": "target", "source": "spec 2.2, checklist H4",
+     "checks": [["sw/c/printer/config.h", "#define MAX_CHAMBER_C (\\d+)"]]},
+    {"id": "min_extrude_temp", "value": 170, "unit": "degC", "status": "decided", "source": "spec 4.1",
+     "checks": [["sw/c/printer/config.h", "#define MIN_EXTRUDE_C (\\d+)"], ["dv/verilator/printer_model.sv", "MinExtrudeC = ([\\d.]+)"]]},
+
+    {"id": "cam_window_w", "value": 320, "unit": "px", "status": "decided", "source": "spec 3.1",
+     "checks": [["sw/c/printer/config.h", "#define CAM_W (\\d+)"], ["dv/verilator/printer_model.sv", "CamW = (\\d+)"]]},
+    {"id": "cam_window_h", "value": 240, "unit": "px", "status": "decided", "source": "spec 3.1",
+     "checks": [["sw/c/printer/config.h", "#define CAM_H (\\d+)"], ["dv/verilator/printer_model.sv", "CamH = (\\d+)"]]},
+    {"id": "cam_px_mm", "value": 4, "unit": "px/mm", "status": "target", "source": "spec 3.1, checklist V1", "note": "at least this, over the whole bed",
+     "checks": [["sw/c/printer/config.h", "#define CAM_PX_MM (\\d+)"], ["dv/verilator/printer_model.sv", "PxPerMm = ([\\d.]+)"]]},
+
+    {"id": "chamber_pressure", "value": 1, "unit": "mbar", "status": "target", "source": "spec 2.3, checklist C1", "note": "pump off while printing"},
+    {"id": "heater_wdt_timeout", "value": 1, "unit": "s", "status": "target", "source": "spec 5, checklist R1"},
+    {"id": "system_wdt_timeout", "value": 2, "unit": "s", "status": "target", "source": "spec 5, checklist R3"},
+    {"id": "max_retries", "value": 3, "unit": "layers", "status": "decided", "source": "spec 4.1, checklist R4",
+     "checks": [["sw/c/printer/config.h", "#define MAX_RETRIES (\\d+)"]]}
+  ]
+}
