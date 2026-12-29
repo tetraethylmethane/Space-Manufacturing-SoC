@@ -24,12 +24,12 @@ moving the motors inside.
 
 **Leak budget.** PR-VAC-01 asks the chamber to hold its working pressure
 through a print with the pump off, but gives no tolerance. Taking a 4 h print
-and the skeleton's inside volume, about 29 L (300 × 300 × 320 mm, less what is
+and the skeleton's inside volume, about 34 L (300 × 300 × 376 mm, less what is
 inside):
 
 | Allowed rise | Total leak and outgassing budget |
 |---|---|
-| 1 → 2 mbar | 29 L × 1 mbar / 14,400 s ≈ 2 × 10⁻³ mbar·L/s |
+| 1 → 2 mbar | 34 L × 1 mbar / 14,400 s ≈ 2 × 10⁻³ mbar·L/s |
 | 1 → 10 mbar (the paper's convection limit) | ≈ 2 × 10⁻² mbar·L/s |
 
 Every dynamic seal, the filament crossing, the static seals and the
@@ -173,3 +173,4 @@ firmware's maximum acceleration against the expected load at the end.
 | 29 Dec 2026 | Draft. |
 | 29 Dec 2026 | Contamination from the printer's own parts (option C needs vacuum grease and insulation); the deciding test moved to 10⁻³ mbar, the sweep's lowest pressure. |
 | 29 Dec 2026 | Published precedent added: both vacuum FFF printers reviewed ran vacuum-rated motors inside, water-cooled. The motors' sink moved from the 60 °C wall to the hot end's fluid loop (trade study 03); the test and the PR-ARC-03 and PR-VAC-03 wording changed with it. |
+| 30 Dec 2026 | Chamber volume from the CAD with the motors inside: 34 L (was 29 L). The leak budgets round to the same values. |
