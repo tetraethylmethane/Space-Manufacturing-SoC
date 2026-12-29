@@ -265,10 +265,10 @@ fault injection, silent corruption falls from 303 of 1,200 faults (C0) to
 84 (C1 and C2) and none (C3, C4), and every detected fault is recovered by
 the reset and reload. No hardened configuration meets 50 MHz,
 because the ECC logic sits in the memory paths. With the 48 KB data RAM
-(24 Dec 2026), C1 and C3 run at 40 MHz (board builds +1.11 ns and +0.56 ns of
+(24 Dec 2026), C1 and C3 run at 40 MHz (board builds +0.64 ns and +0.15 ns of
 slack) and C4 at 35 MHz (+0.46 ns; it misses 40 MHz by 0.43 ns), all with
 Vivado's timing-driven implementation strategy; C0 meets 50 MHz with
-+0.06 ns. C3 costs 59 % more LUTs than C0, C4 108 %. Details and limits:
++0.09 ns. C3 costs 59 % more LUTs than C0, C4 106 %. Details and limits:
 `results/README.md`.
 
 **Status (23 Nov 2026):** firmware resets the SoC on an unexpected exception

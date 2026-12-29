@@ -91,10 +91,15 @@ again. Board builds, same settings as above (`perf`; C4 also `nobrampwr`):
 
 | | C0 50 MHz | C1 40 MHz | C2 40 MHz | C3 40 MHz | C4 40 MHz | C4 35 MHz |
 |---|---|---|---|---|---|---|
-| LUTs | 12,685 | 16,094 (+27 %) | 16,586 (+31 %) | 20,132 (+59 %) | 26,500 | 26,346 (+108 %) |
-| FFs | 11,216 | 13,206 | 13,324 | 16,089 | 19,022 | 19,022 |
+| LUTs | 12,820 | 16,504 (+29 %) | 16,749 (+31 %) | 20,368 (+59 %) | 26,500 | 26,346 (+106 %) |
+| FFs | 11,374 | 13,342 | 13,465 | 16,230 | 19,022 | 19,022 |
 | BRAM tiles | 64.5 | 74.5 | 74.5 | 74.5 | 74.5 | 74.5 |
-| WNS | +0.059 ns | +1.107 ns | +0.407 ns | +0.558 ns | −0.429 ns | +0.455 ns |
+| WNS | +0.091 ns | +0.638 ns | +0.763 ns | +0.153 ns | −0.429 ns | +0.455 ns |
+
+C0 to C3 were rebuilt on 29 Dec 2026, with the signed CoreXY compare in the
+motion block; the C4 builds are from 24 Dec. Before the rebuild C0 to C3 had
++0.059, +1.107, +0.407 and +0.558 ns: placement alone moves the slack by
+this much, so the differences are not attributed to the change.
 
 C4 no longer meets 40 MHz. Its worst path runs from one core's instruction
 register to the write port of the instruction RAM's check bits, and three
