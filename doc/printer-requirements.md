@@ -14,7 +14,7 @@ fix:
 | [chip-printer-spec.md](chip-printer-spec.md) | The electrical interface: pins, signals, sensors, commands, telemetry, safety envelope |
 | [printer-checklist.md](printer-checklist.md) | Each target value, how to measure it on the machine, and the measured result |
 | [`data/printer_params.json`](../data/printer_params.json) | The values themselves, read by the firmware, the printer model and the CAD |
-| [`cad/printer_skeleton.py`](../cad/printer_skeleton.py) | Builds the CAD skeleton in Fusion from those values: frame, gantry, bed, build volume, chamber, motors, camera |
+| [`cad/printer_skeleton.py`](../cad/printer_skeleton.py) | Builds the CAD skeleton in Fusion from those values: frame, gantry, bed, build volume, chamber, motors, cameras. It follows the trade studies' recommendations, which are still drafts: where they differ from a requirement here (motors inside, against PR-ARC-03), the trade study is what the CAD shows |
 | The paper, section "A Microgravity-Representative Ground Testbed" | Why the machine is built this way |
 
 Where a requirement has a value, it names the parameter in
@@ -179,3 +179,4 @@ laboratory testbed needs.
 | 29 Dec 2026 | CAD skeleton built in Fusion from `printer_params.json` (`cad/printer_skeleton.py`). Open item 8 added: PR-ARC-03 and PR-VAC-03 conflict. |
 | 29 Dec 2026 | From the published vacuum-printing results: PR-THM-07 (heat break cooled by conduction), PR-THM-08 (lowering a set point without a dip), PR-VAC-05 now an electrical gauge, PR-VAC-06 (sweep down to 10⁻³ mbar) and PR-ACC-02 (strength across the layers at three pressures). |
 | 29 Dec 2026 | Trade studies 02–07 drafted for open items 2–7, and trade study 01 revised (motors cooled on the hot end's fluid loop). PR-THM-07 and PR-VAC-06 rationales corrected against the published results. The requirements themselves change only when each study is agreed. |
+| 30 Dec 2026 | CAD skeleton updated to the trade studies' recommendations (saved in Fusion as "Printer skeleton (trade studies)"; the first skeleton kept): A, B and Z motors inside on cold blocks, chamber 386 mm tall, ribs, a 40 mm class viewport, feedthroughs, thermal camera and LED ring inside, launch locks. |

@@ -14,7 +14,7 @@ published launch environments, and says how the Fusion analysis applies it.
 ## 2. What the launch environments say
 
 **Mass.** Trade study 06 estimates about 23 kg for the printer with a ribbed
-aluminium chamber, including a 20 % margin, and up to 39 kg with stainless
+aluminium chamber, including a 20 % margin, and up to 44 kg with stainless
 steel, without the pump. In orbit the vacuum is free, so the pump would not
 fly. We take 20–60 kg as the mass class.
 
@@ -138,3 +138,4 @@ studies. LC3 needs the modal results first, so the order is LC1, LC3, LC2.
 | Date | Change |
 |---|---|
 | 29 Dec 2026 | Draft. |
+| 30 Dec 2026 | Stainless mass from the updated budget of trade study 06 (44 kg). |

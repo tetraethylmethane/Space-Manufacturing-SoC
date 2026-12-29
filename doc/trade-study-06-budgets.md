@@ -22,13 +22,13 @@ From the CAD skeleton:
 | Item | Size (mm) |
 |---|---|
 | Frame, outside | 240 × 240 × 260 |
-| Chamber, outside (5 mm wall) | 310 × 310 × 330 |
-| Chamber, inside | 300 × 300 × 320, about 29 L |
-| On the lid | Viewport and the camera on standoffs (trade study 04): about 100 mm high |
+| Chamber, outside (5 mm wall, ribs not counted) | 310 × 310 × 386; the motors inside need 58 mm above and below the frame |
+| Chamber, inside | 300 × 300 × 376, about 34 L |
+| On the lid | Viewport and the camera above it (trade study 04): about 80 mm high |
 | Beside the chamber | Extruder motor, filament spool (a 1 kg spool is about 200 mm across), electronics box |
 | Separate | Vacuum pump on the floor, on a hose |
 
-The bench footprint is about 600 × 400 mm, and the height about 450 mm. A
+The bench footprint is about 600 × 400 mm, and the height about 470 mm. A
 door built to the US accessibility standard has at least 813 mm of clear
 width (ADA). The printer passes through such a door in any orientation, with
 room to spare. **The lab's actual door and bench are measured before PDR**,
@@ -50,8 +50,8 @@ For 5 mm walls:
 
 | Material | Peak stress | Deflection, simply supported to clamped | Mass of the chamber |
 |---|---|---|---|
-| Aluminium 6061-T6 (E = 69 GPa, yield 276 MPa) | 105–112 MPa | 1.3–4.2 mm | 2,841 cm³ × 2.70 g/cm³ = **7.7 kg** |
-| Stainless 304 (E = 193 GPa, yield about 215 MPa) | 105–112 MPa | 0.5–1.5 mm | 2,841 cm³ × 8.0 g/cm³ = **22.7 kg** |
+| Aluminium 6061-T6 (E = 69 GPa, yield 276 MPa) | 105–112 MPa | 1.3–4.2 mm | 3,393 cm³ × 2.70 g/cm³ = **9.2 kg** |
+| Stainless 304 (E = 193 GPa, yield about 215 MPa) | 105–112 MPa | 0.5–1.5 mm | 3,393 cm³ × 8.0 g/cm³ = **27.1 kg** |
 
 The deflection is close to the wall thickness, where linear plate theory
 overstates it, so these are bounds, not predictions. Two things follow:
@@ -60,7 +60,7 @@ overstates it, so these are bounds, not predictions. Two things follow:
 - Deflection is. A lid that moves by millimetres at every pump-down moves the
   camera (trade study 04) and anything mounted to the wall. Doubling the
   aluminium wall to 10 mm cuts the stress by four and the deflection by eight
-  (to under 0.6 mm), and doubles the mass to about 16 kg. Ribs on a 5 mm wall
+  (to under 0.6 mm), and doubles the mass to about 18 kg. Ribs on a 5 mm wall
   do the same for less mass.
 
 The Fusion static stress study of the chamber under 1 atm sets the final
@@ -73,7 +73,7 @@ With a 5 mm aluminium chamber, motors inside (trade study 01, revised):
 
 | Item | Mass (kg) | Basis |
 |---|---|---|
-| Chamber, 5 mm 6061 | 7.7 | CAD volume 2,841 cm³ |
+| Chamber, 5 mm 6061, with ribs | 9.2 | CAD volume 3,393 cm³, without the feedthroughs |
 | Frame, 2.64 m of 2020 extrusion | 1.3 | CAD; 0.50 kg/m (Misumi HFS5-2020) |
 | Gantry rails and carriages | 1.0 | Assumed |
 | Bed, 140 × 140 × 10 mm aluminium | 0.5 | CAD |
@@ -85,10 +85,10 @@ With a 5 mm aluminium chamber, motors inside (trade study 01, revised):
 | Cooling loop on the printer: cold blocks, tubing, coolant | 0.5 | Assumed (trade study 03) |
 | Cameras and LED ring | 0.2 | Assumed |
 | Electronics box: Boolean Board, drivers, relays, supply | 2.0 | Assumed |
-| **Total** | **17.4** | |
-| **With 20 % margin** | **21** | |
-| With 10 mm walls instead | 31, with margin | |
-| With 5 mm stainless instead | 39, with margin | |
+| **Total** | **18.9** | |
+| **With 20 % margin** | **23** | |
+| With 10 mm walls instead | 33, with margin | |
+| With 5 mm stainless instead | 44, with margin | |
 
 The pump is not in the total: it does not sit on the bench, and would not
 fly. An Edwards RV3, which reaches 2 × 10⁻³ mbar, weighs about 25 kg (Edwards
@@ -111,9 +111,9 @@ data).
 At 230 V, 950 W is about 4.1 A, so one ordinary mains socket carries it.
 
 **Warm-up time.** Heating the walls alone from 20 to 60 °C needs
-m·c·ΔT = 7.7 kg × 900 J/kg·K × 40 K ≈ 280 kJ for an aluminium chamber, or
-about an hour at 80 W, before losses. The stainless chamber needs about
-450 kJ, more than an hour and a half. Every campaign run pays this.
+m·c·ΔT = 9.2 kg × 900 J/kg·K × 40 K ≈ 330 kJ for an aluminium chamber, or
+a little over an hour at 80 W, before losses. The stainless chamber needs
+about 540 kJ, almost two hours. Every campaign run pays this.
 
 **In orbit**, without the pump, the budget is the printing column: about
 130 W. For comparison, the published PEEK printer drew about 45 W to print
@@ -129,12 +129,12 @@ that pressure are compared with a pump-off run.
 
 | | A. 5 mm aluminium with ribs | B. 10 mm aluminium | C. 5 mm stainless |
 |---|---|---|---|
-| Printer mass, with margin | About 23 kg (ribs assumed 1.5 kg) | 31 kg | 39 kg |
+| Printer mass, with margin | About 23 kg | 33 kg | 44 kg |
 | Lid deflection | Set by the ribs | Under 0.6 mm | 0.5–1.5 mm |
-| Wall warm-up | About an hour | About two hours | More than an hour and a half |
+| Wall warm-up | A little over an hour | Over two hours | Almost two hours |
 | Outgassing | Good when clean | Good when clean | Best; the usual chamber material |
 | Machining | Easy | Easy | Harder; welded |
-| Handling in the orientation tests (trade study 07) | Lightest | Heavier by a third | Heaviest; a hoist or a turning fixture |
+| Handling in the orientation tests (trade study 07) | Lightest | Heavier by about 40 % | Heaviest; a hoist or a turning fixture |
 
 Choose **A**, a 5 mm aluminium chamber with ribs, sized by the Fusion study
 to keep the lid within 0.25 mm. It is the lightest, warms fastest, and keeps
@@ -145,7 +145,7 @@ adequate, and the mass costs every orientation test.
 ## 7. Document changes
 
 - PR-ENV-02: "The printer, without its pump, shall fit within 600 × 400 ×
-  450 mm on the bench and weigh no more than 25 kg."
+  470 mm on the bench and weigh no more than 25 kg."
 - New: "The chamber wall shall deflect no more than 0.25 mm at the camera
   window between vented and evacuated" (TBC with Vision).
 - New: "The vacuum pump shall stand off the bench, connected by a flexible
@@ -171,3 +171,4 @@ adequate, and the mass costs every orientation test.
 | Date | Change |
 |---|---|
 | 29 Dec 2026 | Draft. |
+| 30 Dec 2026 | Figures from the CAD after the trade studies: with the motors inside, the chamber is 386 mm tall (34 L inside) and the ribbed aluminium chamber 9.2 kg; totals, warm-up and the PR-ENV-02 height updated. The recommendation is unchanged. |
