@@ -18,6 +18,15 @@ bash util/run_block_tests.sh spi      # one block
 
 Needs Verilator 5 (uses `--binary --timing`). Takes about a minute.
 
+The PWM, motion, heater watchdog, thermal interlock and system watchdog
+testbenches run a second time with the voted state registers of C2–C4
+(`pwm_tmr`, `motion_tmr`, `watchdog_tmr`, `tguard_tmr`, `syswdt_tmr`, built
+with `-GTmr=1`). The same checks run while `dv/blocks/tmr_upset.svh` flips a
+random bit of a random copy of the block's state, on average every few tens
+of clocks: every check must still pass, the block's mismatch output must
+rise within the clock of each flip and fall on the next. With the vote
+removed (output taken from one copy) every one of these runs fails.
+
 | Block | What is checked |
 |---|---|
 | Timer | `mtime` counts one per cycle; register read-back and byte writes; the interrupt fires when `mtime` reaches `mtimecmp`, stays set until `mtimecmp` is written, and respects the high word; carry into `mtimeh`; `err` on unmapped offsets |

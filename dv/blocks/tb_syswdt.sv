@@ -1,7 +1,7 @@
 // Block test for the system watchdog at SYSWDT_BASE. Built with a 200-clock
 // timeout and a 300-clock resync deadline reset value so resets are quick. A second instance with FaultReset
 // off shares the inputs and is only checked for ignoring fault_i.
-module tb_syswdt;
+module tb_syswdt #(parameter bit Tmr = 1'b0);
   logic        clk = 1'b0, rst_n = 1'b0;
   logic        req = 1'b0, we = 1'b0;
   logic [3:0]  be = '0;
@@ -24,19 +24,26 @@ module tb_syswdt;
                           Reset = Base + 'h18, Resync = Base + 'h1C, Pending = Base + 'h20,
                           Streak = Base + 'h24;
 
-  sys_wdt #(.DefaultTimeout(Default), .DefaultResync(DefResync)) dut (
+  sys_wdt #(.DefaultTimeout(Default), .DefaultResync(DefResync), .Tmr(Tmr)) dut (
     .clk_i(clk), .rst_ni(rst_n),
     .device_req_i(req), .device_addr_i(addr), .device_we_i(we), .device_be_i(be),
     .device_wdata_i(wdata), .device_rvalid_o(rvalid), .device_rdata_o(rdata),
-    .fault_i(fault), .resync_i(resync), .pause_i(pause), .rst_no(soc_rst_n), .reset_o(reset_p)
+    .fault_i(fault), .resync_i(resync), .pause_i(pause), .rst_no(soc_rst_n), .reset_o(reset_p),
+    .tmr_err_o()
   );
 
   sys_wdt #(.DefaultTimeout(Default), .DefaultResync(DefResync), .FaultReset(1'b0)) dut2 (
     .clk_i(clk), .rst_ni(rst_n),
     .device_req_i(req), .device_addr_i(addr), .device_we_i(we), .device_be_i(be),
     .device_wdata_i(wdata), .device_rvalid_o(), .device_rdata_o(),
-    .fault_i(fault), .resync_i(resync), .pause_i(pause), .rst_no(soc_rst2_n), .reset_o()
+    .fault_i(fault), .resync_i(resync), .pause_i(pause), .rst_no(soc_rst2_n), .reset_o(),
+    .tmr_err_o()
   );
+  `include "tmr_upset.svh"
+  if (Tmr) begin : g_upsets
+    `TMR_UPSETS(dut.tmr_err_o, 23, 1, 0: `TMR_FLIP(dut.u_state))
+  end
+
 
   // Clock counter, the clock of each reset start, and the length of each
   // SoC reset.
@@ -294,6 +301,10 @@ module tb_syswdt;
     pulse_resync(); idle(DefResync + 50);
     check(fires == k, "resync reset after firmware turned it off");
 
+    if (Tmr) begin
+      check(tmr_flips > 0, "no upsets were injected");
+      $display("  %0d upsets injected into the tmr copies, all outvoted", tmr_flips);
+    end
     finish("tb_syswdt");
   end
 endmodule

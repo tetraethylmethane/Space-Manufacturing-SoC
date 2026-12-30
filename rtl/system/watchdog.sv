@@ -21,12 +21,16 @@
 //   +0x10 COUNT     r   clocks left before expiry
 //   +0x14 EXPIRIES  r   [15:0] expiries since reset, saturating
 // Other offsets read as 0 and ignore writes.
+//
+// With Tmr set, the state is held in tmr_reg (three copies, voted, rewritten
+// every clock), and tmr_err_o is high while the copies disagree.
 module watchdog #(
   parameter logic [31:0] Key            = 32'h5AFE_C0DE,
   parameter logic [31:0] DefaultTimeout = 32'd50_000_000,
   parameter int unsigned AddrWidth      = 32,
   parameter int unsigned DataWidth      = 32,
-  parameter int unsigned RegAddr        = 12
+  parameter int unsigned RegAddr        = 12,
+  parameter bit          Tmr            = 1'b0
 ) (
   input  logic clk_i,
   input  logic rst_ni,
@@ -40,7 +44,8 @@ module watchdog #(
   output logic [DataWidth-1:0] device_rdata_o,
 
   output logic heater_en_o,
-  output logic expired_o
+  output logic expired_o,
+  output logic tmr_err_o
 );
 
   localparam logic [RegAddr-1:0] CtrlReg     = RegAddr'('h00);
@@ -69,41 +74,70 @@ module watchdog #(
   // Expire once: further faults while expired do not count again.
   assign expire    = !expired_q && (timed_out || (enable_q && kick_bad));
 
-  always_ff @(posedge clk_i or negedge rst_ni) begin
-    if (!rst_ni) begin
-      enable_q   <= 1'b0;
-      timeout_q  <= DefaultTimeout;
-      count_q    <= DefaultTimeout;
-      expired_q  <= 1'b0;
-      bad_kick_q <= 1'b0;
-      expiries_q <= '0;
-    end else begin
-      if (!enable_q && wr && reg_addr == TimeoutReg) begin
-        timeout_q <= (device_wdata_i == '0) ? 32'd1 : device_wdata_i;
-      end
+  // The state, as one vector so it can be voted as one register.
+  typedef struct packed {
+    logic        enable, expired, bad_kick;
+    logic [31:0] timeout, count;
+    logic [15:0] expiries;
+  } state_t;
+  // Reset value from a constant function: an assignment pattern with a
+  // parameter in it trips Verilator's WIDTHCONCAT when the parent passes an
+  // unsized value.
+  function automatic state_t state_reset();
+    state_t r = '0;
+    r.timeout = DefaultTimeout;
+    r.count   = DefaultTimeout;
+    return r;
+  endfunction
+  localparam state_t StateReset = state_reset();
+  state_t s_q, s_d;
 
-      if (!enable_q && wr && reg_addr == CtrlReg && device_wdata_i[0]) begin
-        enable_q <= 1'b1;
-        count_q  <= timeout_q;
-      end else if (enable_q) begin
-        if (clear || (kick_ok && !expired_q)) begin
-          count_q <= timeout_q;
-        end else if (count_q != '0) begin
-          count_q <= count_q - 32'd1;
-        end
-        if (expire || (kick_bad && expired_q)) count_q <= '0;
-      end
+  assign enable_q   = s_q.enable;
+  assign expired_q  = s_q.expired;
+  assign bad_kick_q = s_q.bad_kick;
+  assign timeout_q  = s_q.timeout;
+  assign count_q    = s_q.count;
+  assign expiries_q = s_q.expiries;
 
-      if (clear) begin
-        expired_q  <= 1'b0;
-        bad_kick_q <= 1'b0;
-      end else if (expire) begin
-        expired_q <= 1'b1;
-        if (kick_bad) bad_kick_q <= 1'b1;
-        if (expiries_q != '1) expiries_q <= expiries_q + 16'd1;
+  always_comb begin
+    s_d = s_q;
+    if (!enable_q && wr && reg_addr == TimeoutReg) begin
+      s_d.timeout = (device_wdata_i == '0) ? 32'd1 : device_wdata_i;
+    end
+
+    if (!enable_q && wr && reg_addr == CtrlReg && device_wdata_i[0]) begin
+      s_d.enable = 1'b1;
+      s_d.count  = timeout_q;
+    end else if (enable_q) begin
+      if (clear || (kick_ok && !expired_q)) begin
+        s_d.count = timeout_q;
+      end else if (count_q != '0) begin
+        s_d.count = count_q - 32'd1;
       end
+      if (expire || (kick_bad && expired_q)) s_d.count = '0;
+    end
+
+    if (clear) begin
+      s_d.expired  = 1'b0;
+      s_d.bad_kick = 1'b0;
+    end else if (expire) begin
+      s_d.expired = 1'b1;
+      if (kick_bad) s_d.bad_kick = 1'b1;
+      if (expiries_q != '1) s_d.expiries = expiries_q + 16'd1;
     end
   end
+
+  tmr_reg #(
+    .Width     ($bits(state_t)),
+    .ResetValue(StateReset),
+    .Enable    (Tmr)
+  ) u_state (
+    .clk_i (clk_i),
+    .rst_ni(rst_ni),
+    .d_i   (s_d),
+    .q_o   (s_q),
+    .err_o (tmr_err_o)
+  );
 
   assign heater_en_o = enable_q && !expired_q;
   assign expired_o   = expired_q;

@@ -30,6 +30,9 @@
 //   +0x24 + 8n HI_n rw highest good 12-bit code of channel n
 //   +0x60 + 4n LAST_n r last 12-bit code of channel n
 // FILTER, STALE, LO and HI ignore writes once armed. Other offsets read 0.
+//
+// With Tmr set, the state is held in tmr_reg (three copies, voted, rewritten
+// every clock), and tmr_err_o is high while the copies disagree.
 module thermal_guard #(
   parameter int unsigned Channels  = 3,
   parameter int unsigned PwmWidth  = 16,
@@ -43,7 +46,8 @@ module thermal_guard #(
   parameter logic [3:0]  DefaultFilter = 4'd3,
   parameter int unsigned AddrWidth = 32,
   parameter int unsigned DataWidth = 32,
-  parameter int unsigned RegAddr   = 12
+  parameter int unsigned RegAddr   = 12,
+  parameter bit          Tmr       = 1'b0
 ) (
   input  logic clk_i,
   input  logic rst_ni,
@@ -63,7 +67,8 @@ module thermal_guard #(
 
   // PWM channels allowed to be on. Channels in no ChanMask are always allowed.
   output logic [PwmWidth-1:0] allow_o,
-  output logic                trip_o     // pulses when a channel trips
+  output logic                trip_o,    // pulses when a channel trips
+  output logic                tmr_err_o
 );
 
   localparam logic [RegAddr-1:0] CtrlReg   = RegAddr'('h00);
@@ -92,10 +97,26 @@ module thermal_guard #(
   logic [11:0] last_q [Channels];
   logic [3:0]  bad_q  [Channels];   // out-of-window samples in a row
   logic [31:0] age_q  [Channels];   // clocks since the last sample
-  logic [Channels-1:0] trip_q, stale_trip_q, fresh_q, new_trip;
+  logic [Channels-1:0] trip_q, stale_trip_q, fresh_q, new_trip, chan_err;
 
   logic clear;
   assign clear = wr && reg_addr == StatusReg && device_wdata_i == Key;
+
+  // One channel's state. The reset value comes from a constant function (at
+  // module scope: one may not be declared under generate), as for GlobReset
+  // below.
+  typedef struct packed {
+    logic [11:0] lo, hi, last;
+    logic [3:0]  bad;
+    logic [31:0] age;
+    logic        fresh, trip, stale_trip;
+  } chan_t;
+  function automatic chan_t chan_reset(int unsigned k);
+    chan_t r = '0;
+    r.lo = ChanLo[k];
+    r.hi = ChanHi[k];
+    return r;
+  endfunction
 
   for (genvar n = 0; n < Channels; n++) begin : g_chan
     logic        hit, out_win, ok_now, trip_now, stale_now;
@@ -108,58 +129,104 @@ module thermal_guard #(
     assign stale_now = arm_q && !hit && age_q[n] >= stale_q;
     assign new_trip[n] = !trip_q[n] && (trip_now || stale_now);
 
-    always_ff @(posedge clk_i or negedge rst_ni) begin
-      if (!rst_ni) begin
-        lo_q[n]         <= ChanLo[n];
-        hi_q[n]         <= ChanHi[n];
-        last_q[n]       <= '0;
-        bad_q[n]        <= '0;
-        age_q[n]        <= '0;
-        fresh_q[n]      <= 1'b0;
-        trip_q[n]       <= 1'b0;
-        stale_trip_q[n] <= 1'b0;
-      end else begin
-        if (cfg_wr && reg_addr == WinBase + RegAddr'(8 * n)) lo_q[n] <= device_wdata_i[11:0];
-        if (cfg_wr && reg_addr == WinBase + RegAddr'(8 * n + 4)) hi_q[n] <= device_wdata_i[11:0];
+    localparam chan_t ChanReset = chan_reset(n);
+    chan_t c_q, c_d;
 
-        if (hit) begin
-          last_q[n]  <= code;
-          age_q[n]   <= '0;
-          fresh_q[n] <= 1'b1;
-          bad_q[n]   <= !out_win ? 4'd0 : (bad_q[n] == 4'hF ? 4'hF : bad_q[n] + 4'd1);
-        end else if (age_q[n] != '1) begin
-          age_q[n] <= age_q[n] + 32'd1;
-          if (age_q[n] >= stale_q) fresh_q[n] <= 1'b0;
-        end
+    assign lo_q[n]         = c_q.lo;
+    assign hi_q[n]         = c_q.hi;
+    assign last_q[n]       = c_q.last;
+    assign bad_q[n]        = c_q.bad;
+    assign age_q[n]        = c_q.age;
+    assign fresh_q[n]      = c_q.fresh;
+    assign trip_q[n]       = c_q.trip;
+    assign stale_trip_q[n] = c_q.stale_trip;
 
-        if (new_trip[n]) begin
-          trip_q[n]       <= 1'b1;
-          stale_trip_q[n] <= stale_now;
-        end else if (clear && ok_now) begin
-          trip_q[n]       <= 1'b0;
-          stale_trip_q[n] <= 1'b0;
-        end
+    always_comb begin
+      c_d = c_q;
+      if (cfg_wr && reg_addr == WinBase + RegAddr'(8 * n)) c_d.lo = device_wdata_i[11:0];
+      if (cfg_wr && reg_addr == WinBase + RegAddr'(8 * n + 4)) c_d.hi = device_wdata_i[11:0];
+
+      if (hit) begin
+        c_d.last  = code;
+        c_d.age   = '0;
+        c_d.fresh = 1'b1;
+        c_d.bad   = !out_win ? 4'd0 : (bad_q[n] == 4'hF ? 4'hF : bad_q[n] + 4'd1);
+      end else if (age_q[n] != '1) begin
+        c_d.age = age_q[n] + 32'd1;
+        if (age_q[n] >= stale_q) c_d.fresh = 1'b0;
+      end
+
+      if (new_trip[n]) begin
+        c_d.trip       = 1'b1;
+        c_d.stale_trip = stale_now;
+      end else if (clear && ok_now) begin
+        c_d.trip       = 1'b0;
+        c_d.stale_trip = 1'b0;
       end
     end
+
+    tmr_reg #(
+      .Width     ($bits(chan_t)),
+      .ResetValue(ChanReset),
+      .Enable    (Tmr)
+    ) u_chan (
+      .clk_i (clk_i),
+      .rst_ni(rst_ni),
+      .d_i   (c_d),
+      .q_o   (c_q),
+      .err_o (chan_err[n])
+    );
   end
 
-  always_ff @(posedge clk_i or negedge rst_ni) begin
-    if (!rst_ni) begin
-      arm_q    <= 1'b0;
-      filter_q <= DefaultFilter;
-      stale_q  <= DefaultStale;
-      trips_q  <= '0;
-    end else begin
-      if (!arm_q && wr && reg_addr == CtrlReg && device_wdata_i[0]) arm_q <= 1'b1;
-      if (cfg_wr && reg_addr == FilterReg) begin
-        filter_q <= (device_wdata_i[3:0] == '0) ? 4'd1 : device_wdata_i[3:0];
-      end
-      if (cfg_wr && reg_addr == StaleReg) begin
-        stale_q <= (device_wdata_i == '0) ? 32'd1 : device_wdata_i;
-      end
-      if (|new_trip && trips_q != '1) trips_q <= trips_q + 16'd1;
+  typedef struct packed {
+    logic        arm;
+    logic [3:0]  filter;
+    logic [31:0] stale;
+    logic [15:0] trips;
+  } glob_t;
+  // Reset value from a constant function: an assignment pattern with a
+  // parameter in it trips Verilator's WIDTHCONCAT when the parent passes an
+  // unsized value.
+  function automatic glob_t glob_reset();
+    glob_t r = '0;
+    r.filter = DefaultFilter;
+    r.stale  = DefaultStale;
+    return r;
+  endfunction
+  localparam glob_t GlobReset = glob_reset();
+  glob_t g_q, g_d;
+  logic  glob_err;
+
+  assign arm_q    = g_q.arm;
+  assign filter_q = g_q.filter;
+  assign stale_q  = g_q.stale;
+  assign trips_q  = g_q.trips;
+
+  always_comb begin
+    g_d = g_q;
+    if (!arm_q && wr && reg_addr == CtrlReg && device_wdata_i[0]) g_d.arm = 1'b1;
+    if (cfg_wr && reg_addr == FilterReg) begin
+      g_d.filter = (device_wdata_i[3:0] == '0) ? 4'd1 : device_wdata_i[3:0];
     end
+    if (cfg_wr && reg_addr == StaleReg) begin
+      g_d.stale = (device_wdata_i == '0) ? 32'd1 : device_wdata_i;
+    end
+    if (|new_trip && trips_q != '1) g_d.trips = trips_q + 16'd1;
   end
+
+  tmr_reg #(
+    .Width     ($bits(glob_t)),
+    .ResetValue(GlobReset),
+    .Enable    (Tmr)
+  ) u_glob (
+    .clk_i (clk_i),
+    .rst_ni(rst_ni),
+    .d_i   (g_d),
+    .q_o   (g_q),
+    .err_o (glob_err)
+  );
+
+  assign tmr_err_o = glob_err || |chan_err;
 
   // A guarded channel is on only while armed and none of its guards tripped.
   logic [PwmWidth-1:0] blocked;

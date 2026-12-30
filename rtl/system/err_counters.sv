@@ -16,7 +16,7 @@
 //   8 ECC uncorrectable, instr. RAM 9 TMR core outvoted
 //  10 program reloaded           11 SEM correction (configuration memory)
 //  12 SEM uncorrectable error    13 ECC correction, data RAM
-//  14 ECC uncorrectable, data RAM
+//  14 ECC uncorrectable, data RAM 15 peripheral vote mismatch (C2 and up)
 //
 // Registers, 32-bit accesses:
 //   +0x00 + 4n COUNT_n r  events on input n, saturating at 2^CountWidth - 1

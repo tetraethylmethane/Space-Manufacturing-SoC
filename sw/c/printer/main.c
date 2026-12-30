@@ -86,6 +86,9 @@ static void fi_result(void) {
     putchar(' ');
     puthex(errcnt_read(FDIR_BASE, n));
   }
+  // Peripheral vote mismatches (C2 and up), last so older parsers still work.
+  putchar(' ');
+  puthex(errcnt_read(FDIR_BASE, ERRCNT_PERIPH_TMR));
   putchar('\n');
 }
 #else

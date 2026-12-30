@@ -21,7 +21,7 @@ One parameter, `HardenConfig`, selects what is hardened
 |---|---|---|
 | C0 | Plain Ibex | Plain |
 | C1 | Register-file ECC | ECC on main RAM (39/32 Hsiao), scrubber |
-| C2 | C1 + hardened core (PC increment check, multi-bit enables, response checks) and shadow CSRs | As C1 |
+| C2 | C1 + hardened core (PC increment check, multi-bit enables, response checks) and shadow CSRs; peripheral state registers voted (since 30 Dec 2026) | As C1 |
 | C3 | C2 + lockstep (a second core two cycles behind) + bus integrity bits | As C1, check bits passed to the core |
 | C4 | Three C2 cores, outputs voted bit by bit | As C1 |
 

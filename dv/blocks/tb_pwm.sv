@@ -2,7 +2,7 @@
 // Channel i: pulse width at +8i, counter maximum at +8i+4, prescaler at
 // +0x400+4i. The period is (prescale+1)*(max+1) cycles and the output is high
 // for (prescale+1)*min(width, max+1) of them.
-module tb_pwm;
+module tb_pwm #(parameter bit Tmr = 1'b0);
   localparam int N = 12;
 
   logic         clk = 1'b0, rst_n = 1'b0;
@@ -21,7 +21,7 @@ module tb_pwm;
 
   localparam logic [31:0] BASE = soc_pkg::PWM_BASE;
 
-  pwm_wrapper #(.PwmWidth(N), .PwmCtrSize(8)) dut (
+  pwm_wrapper #(.PwmWidth(N), .PwmCtrSize(8), .Tmr(Tmr)) dut (
     .clk_i          (clk),
     .rst_ni         (rst_n),
     .device_req_i   (req),
@@ -31,8 +31,14 @@ module tb_pwm;
     .device_wdata_i (wdata),
     .device_rvalid_o(rvalid),
     .device_rdata_o (rdata),
-    .pwm_o          (pwm)
+    .pwm_o          (pwm),
+    .tmr_err_o      ()
   );
+  `include "tmr_upset.svh"
+  if (Tmr) begin : g_upsets
+    `TMR_UPSETS(dut.tmr_err_o, 23, 6, 0: `TMR_FLIP(dut.gen_pwm[0].u_regs) 1: `TMR_FLIP(dut.gen_pwm[0].u_pwm.u_state) 2: `TMR_FLIP(dut.gen_pwm[5].u_regs) 3: `TMR_FLIP(dut.gen_pwm[5].u_pwm.u_state) 4: `TMR_FLIP(dut.gen_pwm[11].u_regs) 5: `TMR_FLIP(dut.gen_pwm[11].u_pwm.u_state))
+  end
+
 
   task automatic set_pwm(input int ch, input int max, input int width);
     bus_write(BASE + 8 * ch + 4, max);
@@ -150,6 +156,10 @@ module tb_pwm;
     bus_read(BASE, r);
     check(r == 0, $sformatf("read returned %h, expected 0", r));
 
+    if (Tmr) begin
+      check(tmr_flips > 0, "no upsets were injected");
+      $display("  %0d upsets injected into the tmr copies, all outvoted", tmr_flips);
+    end
     finish("tb_pwm");
   end
 
