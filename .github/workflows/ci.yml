@@ -8,7 +8,8 @@ name: CI
 #   the host (util/inspect_ref.py check), which must match bit for bit;
 # - the printer software-in-the-loop test (sw/c/tests/printer_sil) against the
 #   printer plant model, which must home, heat and print (util/run_printer_sil.sh);
-# - the G-code parser's and the host program's tests, and the printer firmware (sw/c/printer) on
+# - the G-code parser's, the host program's and the fault-classification
+#   analysis's (util/test_rq3.py) tests, and the printer firmware (sw/c/printer) on
 #   a four-layer job against the printer model, which must print and pass
 #   every layer inspection (util/run_printer_job.sh).
 # - the printer's design values: the firmware and the printer model must use
@@ -131,6 +132,12 @@ jobs:
       - name: Host program test
         run: python3 util/test_printer_host.py
 
+      - name: Motor vacuum test program test
+        run: python3 util/test_motor_vacuum.py
+
+      - name: Fault-classification analysis test
+        run: python3 util/test_rq3.py
+
       - name: Build firmware
         run: bash util/build_sw.sh
 
@@ -145,3 +152,6 @@ jobs:
 
       - name: Lower the hot end's set point against the printer model
         run: bash util/run_printer_step.sh
+
+      - name: Run the motor bench test's sequence on the one-motor rig model
+        run: bash util/run_printer_motor.sh

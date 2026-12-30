@@ -57,6 +57,10 @@
 // faster in simulation, as with the thermal speedup. Motion itself is not
 // rescaled.
 //
+// +printer_rig holds the Y and Z endstops triggered, as on the one-motor
+// bench rig of doc/test-plan-motor-vacuum.md, where those inputs are tied to
+// the triggered level so that G28 completes with only the X endstop fitted.
+//
 // +printer_t0_hot, +printer_t0_bed, +printer_t0_chamber (C) set the start
 // temperatures, for runs that skip the heat-up.
 //
@@ -122,6 +126,7 @@ module printer_model #(
   longint stall_clocks = longint'(StallClocks);
   string fault = "";
   longint fault_at = 0;
+  bit rig = 1'b0;
   int    trace_fd = 0;
   longint log_clocks = 250000;
 
@@ -142,6 +147,7 @@ module printer_model #(
     end
     if ($value$plusargs("printer_fault=%s", s)) fault = s;
     if ($value$plusargs("printer_fault_at=%d", n)) fault_at = n;
+    if ($test$plusargs("printer_rig")) rig = 1'b1;
     if ($value$plusargs("printer_log=%d", n)) log_clocks = n;
     if ($value$plusargs("printer_trace=%s", s)) begin
       trace_fd = $fopen(s, "w");
@@ -262,8 +268,8 @@ module printer_model #(
   end
 
   assign endstop_o[0] = x_mm <= 0.0 || fault_on("x_endstop_wire");
-  assign endstop_o[1] = y_mm <= 0.0;
-  assign endstop_o[2] = z_mm <= 0.0;
+  assign endstop_o[1] = y_mm <= 0.0 || rig;
+  assign endstop_o[2] = z_mm <= 0.0 || rig;
 
   // ------------------------------------------------------------- thermal ---
 

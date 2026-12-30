@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Single-bit fault-injection campaign on the Verilator model (target sim_fi).
+"""Fault-injection campaign on the Verilator model (target sim_fi).
 
 Runs sw/c/tests/fi_workload once without a fault, then once per injected
 fault, and sorts each faulty run by what happened:
@@ -35,7 +35,12 @@ util/run_printer_fi.sh does that.
 Targets: rf (register file), instr (ID-stage instruction register), pc (ID-stage
 PC), ram (the workload's data arrays, --ram-symbols), iram (instruction RAM
 words holding the symbols matched by --iram-symbols, such as the inspection
-weights). The seed makes a campaign repeatable.
+weights), core (ten more flip-flops of the core: controller, load-store and
+multiply/divide state, the last data address, the divider numerator, the
+prefetch address and four CSRs), periph (the voted state of the motion, PWM
+heater, watchdog and interlock blocks; dv/verilator/fault_inject.sv lists
+them). --width W flips W adjacent bits of one word, a multiple-bit upset.
+The seed makes a campaign repeatable.
 """
 import argparse
 import csv
@@ -50,12 +55,14 @@ from collections import Counter
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ELF = os.path.join(REPO, 'sw/c/build/tests/fi_workload')
-TARGETS = {'rf': 1, 'instr': 2, 'pc': 3, 'ram': 4, 'iram': 5}
+TARGETS = {'rf': 1, 'instr': 2, 'pc': 3, 'ram': 4, 'iram': 5, 'core': 6, 'periph': 7}
+NREGS = {'core': 10, 'periph': 11}  # registers in the lists of fault_inject.sv
 OUTCOMES = ['masked', 'benign', 'corrected', 'sdc', 'detected', 'alert', 'watchdog', 'trap',
             'garbled', 'hang']
 IMAGE = []  # simulator plusargs: the flash image and --plusargs, set in main()
 RAM_BASE = 0x20000  # data RAM, where .data and .bss are; target 4 flips its words
 GOLDEN_VERDICT = []  # the golden run's FI: VERDICT, for the inspection workloads
+GOLDEN_WORK = []  # the golden run's FI: LAYERS and VERDICTS, for the printer firmware
 
 
 def run_once(sim, elf, target=0, cycle=0, index=0, bit=0, max_cycles=0):
@@ -97,11 +104,20 @@ def parse(log):
     return resets, m.group(1), int(m.group(2), 16), [int(x, 16) for x in m.group(3).split()]
 
 
+def work(log):
+    """(layers inspected, verdict bits) from the printer firmware's last
+    FI: LAYERS line, or (None, None) for workloads that do not print one."""
+    m = list(re.finditer(r'FI: LAYERS ([0-9A-Fa-f]+) VERDICTS ([0-9A-Fa-f]+)', log))
+    if not m:
+        return None, None
+    return int(m[-1].group(1), 16), int(m[-1].group(2), 16)
+
+
 def classify(log, golden, out='', timed_out=False):
     """Returns (outcome, recovered). Counters: minor, major, bus alerts, bus
     errors, ECC corrected, ECC uncorrectable, TMR mismatches, reloads, and
     (from the workloads built with the data RAM) its ECC corrected and
-    uncorrectable."""
+    uncorrectable, and (printer firmware) peripheral vote mismatches."""
     resets, kind, value, counts = parse(log)
     alert_seen = 'FI: major alert' in out
     raised = alert_seen or (counts is not None and sum(counts[:3]) > 0)
@@ -132,7 +148,8 @@ def classify(log, golden, out='', timed_out=False):
         if GOLDEN_VERDICT and v and int(v[-1], 16) == GOLDEN_VERDICT[0]:
             return 'benign', True
         return 'sdc', False
-    if counts[4] > 0 or counts[6] > 0 or dram[0] > 0 or resync:
+    periph = counts[10] if len(counts) >= 11 else 0
+    if counts[4] > 0 or counts[6] > 0 or dram[0] > 0 or periph > 0 or resync:
         return 'corrected', True
     return 'masked', True
 
@@ -158,7 +175,17 @@ def job(a):
     sim, elf, golden, limit, (tname, cycle, index, bit) = a
     log, _, out, timed_out = run_once(sim, elf, TARGETS[tname], cycle, index, bit, limit)
     outcome, recovered = classify(log, golden, out, timed_out)
-    return tname, cycle, index, bit, outcome, int(recovered)
+    # For the printer firmware: layers inspected by the end of the run (0 if
+    # it never finished one), and whether every layer verdict matches the
+    # golden run's (empty for the kernels).
+    layers, verdicts = work(log)
+    if GOLDEN_WORK:
+        g_layers, g_verdicts = GOLDEN_WORK
+        layers_s = layers if layers is not None else 0
+        ok_s = int(layers == g_layers and verdicts == g_verdicts)
+    else:
+        layers_s, ok_s = '', ''
+    return tname, cycle, index, bit, outcome, int(recovered), layers_s, ok_s
 
 
 def main():
@@ -173,6 +200,9 @@ def main():
     ap.add_argument('--iram-symbols', default='',
                     help='regex of the instruction RAM symbols the iram target hits')
     ap.add_argument('--seed', type=int, default=1)
+    ap.add_argument('--width', type=int, default=1,
+                    help='adjacent bits flipped per fault (1: single-bit upset; 2 or more: '
+                         'a multiple-bit upset in one word)')
     ap.add_argument('--jobs', type=int, default=max(1, (os.cpu_count() or 2) - 1))
     ap.add_argument('--out', required=True)
     ap.add_argument('--plusargs', default='',
@@ -189,6 +219,8 @@ def main():
     args.elf = os.path.abspath(args.elf)  # each run is in its own directory
 
     IMAGE.extend(args.plusargs.split())
+    if args.width > 1:
+        IMAGE.append(f'+fi_width={args.width}')
     if not args.no_image:
         d = tempfile.mkdtemp(prefix='fi_img_')
         n = subprocess.run([sys.executable, os.path.join(REPO, 'util/make_flash_image.py'), args.elf,
@@ -203,6 +235,10 @@ def main():
     v = re.findall(r'FI: VERDICT ([0-9A-Fa-f]+)', log)
     if v:
         GOLDEN_VERDICT.append(int(v[-1], 16))
+    g_layers, g_verdicts = work(log)
+    if g_layers is not None:
+        GOLDEN_WORK.extend([g_layers, g_verdicts])
+        print(f'{args.label}: golden run inspected {g_layers} layers, verdicts {g_verdicts:x}')
 
     rng = random.Random(args.seed)
     targets = args.targets.split(',')
@@ -214,7 +250,7 @@ def main():
         for _ in range(args.runs):
             cycle = rng.randint(start, end)
             index = (rng.choice(words) if t == 'ram' else rng.choice(iwords) if t == 'iram'
-                     else rng.randint(1, 31))
+                     else rng.randint(0, NREGS[t] - 1) if t in NREGS else rng.randint(1, 31))
             plan.append((t, cycle, index, rng.randint(0, 31)))
 
     # Room for a fault late in the run, a watchdog timeout, the reload and a
@@ -233,8 +269,8 @@ def main():
                                   int(old[i][3]), int(old[i][4]))) for i in redo])
         for i, r in zip(redo, new):
             print(f'  {old[i][1:7]} -> {r[4]} {r[5]}')
-        rows = [tuple(r[1:5]) + tuple(r[5:7]) for r in old]
-        rows = [(r[0], int(r[1]), int(r[2]), int(r[3]), r[4], int(r[5])) for r in rows]
+        rows = [(r[1], int(r[2]), int(r[3]), int(r[4]), r[5], int(r[6]),
+                 *(r[7:9] if len(r) >= 9 else ('', ''))) for r in old]
         for i, r in zip(redo, new):
             rows[i] = r
         plan = [r[:4] for r in rows]
@@ -244,7 +280,8 @@ def main():
 
     with open(args.out, 'w', newline='') as f:
         w = csv.writer(f)
-        w.writerow(['config', 'target', 'cycle', 'index', 'bit', 'outcome', 'recovered'])
+        w.writerow(['config', 'target', 'cycle', 'index', 'bit', 'outcome', 'recovered',
+                    'layers', 'verdicts_ok'])
         for r in rows:
             w.writerow([args.label, *r])
 
@@ -253,7 +290,11 @@ def main():
         c = Counter(r[4] for r in rows if r[0] == t)
         n = sum(c.values())
         bad = sum(1 for r in rows if r[0] == t and r[4] in ('alert', 'watchdog', 'trap') and not r[5])
-        print(f'{t:8}' + ''.join(f'{c[o]:>10}' for o in OUTCOMES) + f'{n:>8}{bad:>10}')
+        line = f'{t:8}' + ''.join(f'{c[o]:>10}' for o in OUTCOMES) + f'{n:>8}{bad:>10}'
+        if GOLDEN_WORK:
+            wrong = sum(1 for r in rows if r[0] == t and r[7] == 0 and r[4] not in ('alert', 'watchdog', 'trap', 'detected'))
+            line += f'   wrong decisions, undetected: {wrong}'
+        print(line)
 
 
 if __name__ == '__main__':

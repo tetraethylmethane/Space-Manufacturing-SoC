@@ -4,7 +4,7 @@
 The firmware (sw/c/printer, doc/chip-printer-spec.md sections 4 and 6) answers
 every line with `ok` or `error: <reason>` before it reads the next, so this
 sends one line, waits for the answer, and only then sends the next. Between
-answers it reads telemetry records (T, P, L, F, E) and writes each kind to
+answers it reads telemetry records (T, P, L, F, E, H) and writes each kind to
 its own CSV file, with the time on the host, in the log directory.
 
   python util/printer_host.py COM5 part.gcode
@@ -36,6 +36,7 @@ TAGS = {
     'L': ['ms', 'layer', 'net_class', 'confidence', 'check', 'action', 'coverage', 'stray', 'raised'],
     'F': ['ms', 'code', 'name', 'detail'],
     'E': ['ms'] + [f'c{i}' for i in range(16)] + ['resets', 'cause'],
+    'H': ['ms', 'axis', 'trigger_steps', 'trigger_um', 'referenced'],
 }
 
 

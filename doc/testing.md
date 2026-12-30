@@ -19,7 +19,7 @@ bash util/run_block_tests.sh spi      # one block
 Needs Verilator 5 (uses `--binary --timing`). Takes about a minute.
 
 The PWM, motion, heater watchdog, thermal interlock and system watchdog
-testbenches run a second time with the voted state registers of C2–C4
+testbenches run a second time with the voted state registers of C2 and C3
 (`pwm_tmr`, `motion_tmr`, `watchdog_tmr`, `tguard_tmr`, `syswdt_tmr`, built
 with `-GTmr=1`). The same checks run while `dv/blocks/tmr_upset.svh` flips a
 random bit of a random copy of the block's state, on average every few tens
@@ -294,6 +294,19 @@ halted here with `over_temp`, because the runaway limit moved to the new set
 point at once; now the hot end settles 0.7 °C above 200 °C and never goes
 below it. CI runs it.
 
+`printer_motor_sil` runs `jobs/motor_job.gcode`, the sequence of the motor
+vacuum test ([test-plan-motor-vacuum.md](test-plan-motor-vacuum.md)),
+shortened, against the model set up as the one-motor rig (`+printer_rig`:
+the Y and Z endstops read triggered). Run it with
+`bash util/run_printer_motor.sh`. It passes when the job runs with no fault
+and every homing of X after the first reports, in its H record, the endstop
+within one step of where the firmware expected it. With
+`bash util/run_printer_motor.sh "" +printer_fault=x_skip` the H records show
+the steps motor A lost, and the check fails, as it should. CI runs the clean
+case. The host side of the test, `util/motor_vacuum_test.py`, is tested
+against a stand-in for the firmware with a simulated clock
+(`python3 util/test_motor_vacuum.py`).
+
 Results (28 Dec 2026, with acceleration and the height check):
 
 | Run | What the firmware did |
@@ -385,6 +398,31 @@ bash util/run_printer_fi.sh 0 20             # 20 faults per target, ~3.5 h
 `run_printer_fi.sh` writes `results/fault_injection/fi_printer_C<n>.csv`.
 The results (29 Dec 2026, 20 per target on C0 to C4) are in
 `results/README.md`.
+
+Two more targets and multi-bit upsets were added on 31 Dec 2026. Target
+`core` flips other flip-flops of the core (ten registers of the decode and
+fetch stages). Target `periph` flips the state of the motion, PWM, heater
+watchdog, thermal interlock and system watchdog blocks: copy 0 of the voted
+state in C2 and C3, the plain register in C0, C1 and C4. `--width n` flips n
+adjacent bits. With `JOB=fi4` a run is the whole four-layer job. In the
+kernel workload (`fi_workload`) peripheral faults are all masked, because the
+kernel does not use the peripherals and does not report event 15. Use the
+printer workloads for `periph`.
+
+Run times from the smoke runs (31 Dec 2026, C2, `--jobs` default, with
+Vivado building on the same machine, so expect less on a free one):
+
+| Workload | Cycles per run | Wall time |
+|---|---|---|
+| Kernel (`fi_workload`) | 0.72 M | 8 runs per target in about a minute |
+| One-layer job (`printer_fi`) | 29.6 M | golden and 12 runs in about 67 minutes |
+| Four-layer job (`printer_fi4`) | 76.2 M | golden and 4 runs in about 92 minutes |
+
+A full four-layer campaign of 100 runs on each of `periph`, `ram` and `core`
+is 300 runs per configuration, so it is a matter of days for all five. Run
+it one configuration at a time, overnight, with `JOB=fi4`. Rebuild the C4
+simulator (`bash util/build_printer_sim.sh 4 fi`) before its runs, since C4's
+peripherals are no longer voted.
 
 ## Inspection model
 
