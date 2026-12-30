@@ -32,8 +32,10 @@ Usage: python cad/chamber_fe.py [workdir]
 The CalculiX solver is found from the CCX environment variable, or `ccx` on
 the PATH. Design variants are set from the environment: FE_LID_T (lid
 thickness, mm, default 5), FE_RIB_H (rib depth, default 15), FE_STANDOFF_D
-(G10 standoff diameter, default 20), FE_FEET (corner: 20 mm patches at the
+(G10 standoff diameter, default 20), FE_FEET (corner: square patches at the
 floor corners, the default; standoff: the feet directly under the standoffs),
+FE_FOOT_W (side of a corner foot, measured from the wall's mid-surface,
+default 20 mm),
 FE_FRAME_MAT (AL6063 or AL6061,
 for the frame's allowables; default AL6063); FE_CASES picks the cases to run
 (default lc0,lc1,lc2,lc3).
@@ -57,7 +59,7 @@ Z_LID = FRAME_H + CH_CLR_Z + LID_T / 2        # 320.5 for a 5 mm lid
 Z_RIB = FRAME_H / 2                           # side ribs at mid height
 Y_LIDRIB = (CH_IN_XY + 2 * WALL) / 4          # lid ribs at +-77.5
 POST = FRAME_X / 2 - EXT / 2                  # post centre lines, +-110
-FOOT = 20.0                                   # mounting foot patch, from each floor corner
+FOOT = float(os.environ.get('FE_FOOT_W', 20))  # mounting foot patch, from each floor corner
 FEET_AT = os.environ.get('FE_FEET', 'corner')  # or 'standoff': the feet directly under the standoffs
 FOOT_HALF = 10.7                              # half-width of a foot under a standoff (one grid step)
 SIZE = 10.0                                   # target element size
