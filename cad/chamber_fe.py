@@ -32,7 +32,9 @@ Usage: python cad/chamber_fe.py [workdir]
 The CalculiX solver is found from the CCX environment variable, or `ccx` on
 the PATH. Design variants are set from the environment: FE_LID_T (lid
 thickness, mm, default 5), FE_RIB_H (rib depth, default 15), FE_STANDOFF_D
-(G10 standoff diameter, default 20), FE_FRAME_MAT (AL6063 or AL6061,
+(G10 standoff diameter, default 20), FE_FEET (corner: 20 mm patches at the
+floor corners, the default; standoff: the feet directly under the standoffs),
+FE_FRAME_MAT (AL6063 or AL6061,
 for the frame's allowables; default AL6063); FE_CASES picks the cases to run
 (default lc0,lc1,lc2,lc3).
 """
@@ -56,6 +58,8 @@ Z_RIB = FRAME_H / 2                           # side ribs at mid height
 Y_LIDRIB = (CH_IN_XY + 2 * WALL) / 4          # lid ribs at +-77.5
 POST = FRAME_X / 2 - EXT / 2                  # post centre lines, +-110
 FOOT = 20.0                                   # mounting foot patch, from each floor corner
+FEET_AT = os.environ.get('FE_FEET', 'corner')  # or 'standoff': the feet directly under the standoffs
+FOOT_HALF = 10.7                              # half-width of a foot under a standoff (one grid step)
 SIZE = 10.0                                   # target element size
 
 # ---------------------------------------------------------------- materials (N, mm, t, MPa)
@@ -170,8 +174,12 @@ def build():
     for y in (-60, 0, 60):
         mass(2.0 / 3, y, -HX, FRAME_H / 2 - 40, 'C')        # electronics box, on the -Y wall
     # Sets
-    m.nsets['FEET'] = [i for (x, y, z), i in m.key.items()
-                       if abs(z - Z_FLOOR) < 1e-6 and abs(x) >= HX - FOOT - 1e-6 and abs(y) >= HX - FOOT - 1e-6]
+    if FEET_AT == 'standoff':
+        m.nsets['FEET'] = [i for (x, y, z), i in m.key.items() if abs(z - Z_FLOOR) < 1e-6
+                           and abs(abs(x) - POST) <= FOOT_HALF and abs(abs(y) - POST) <= FOOT_HALF]
+    else:
+        m.nsets['FEET'] = [i for (x, y, z), i in m.key.items()
+                           if abs(z - Z_FLOOR) < 1e-6 and abs(x) >= HX - FOOT - 1e-6 and abs(y) >= HX - FOOT - 1e-6]
     m.nsets['VP'] = [m.key[near(0, 0, Z_LID)]]
     m.nsets['SOB'] = [m.key[(round(sx * POST, 4), round(sy * POST, 4), round(Z_FLOOR, 4))]
                       for sx in (1, -1) for sy in (1, -1)]      # standoff feet on the floor
@@ -379,8 +387,8 @@ def main():
     ids = elsets_by_id(m)
     base, _ = write_inp(m, None, 'model')
     total_kg = total_mass(m)
-    print('model: %d nodes, %d elements, %d point masses, mass %.1f kg; lid %g mm, ribs %g mm, standoffs %g mm, frame allowables %s' % (
-        len(m.nodes), len(ids), len(m.masses), total_kg, LID_T, RIB_H, SO_D, FRAME_MAT))
+    print('model: %d nodes, %d elements, %d point masses, mass %.1f kg; lid %g mm, ribs %g mm, standoffs %g mm, frame allowables %s; feet at the %ss' % (
+        len(m.nodes), len(ids), len(m.masses), total_kg, LID_T, RIB_H, SO_D, FRAME_MAT, FEET_AT))
 
     def job(name, steps):
         with open(os.path.join(wd, name + '.inp'), 'w') as fh:

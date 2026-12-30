@@ -166,15 +166,82 @@ The model is then 20.9 kg.
 | LC3, Q = 20 | Chamber −0.26 on ultimate (X), −0.24 (Y), −0.05 (Z); frame +0.24; standoffs +0.50 | Sensitivity only |
 
 **Where the chamber is critical.** In LC3 the highest chamber stress is in
-the floor, where each standoff lands. In the model a beam meets the shell at
-a single node, which concentrates the stress more than a real bolted foot
-would. The real joint spreads the load through a doubler pad. Before CDR,
-model one foot in detail with its pad and bolts, and confirm the margin.
+the floor, around the standoff feet. In this model a beam meets the shell at
+a single node, so the foot was modelled again in detail (below).
 
 **What the frame alloy means.** 2020 extrusion is commonly 6063-T5. Against
 its *minimum* allowables the frame fails LC3. The proposal is to buy the
 profile in 6061-T6 (or to show, from the supplier's certificate, that its
 6063 lot is well above the minimum).
+
+### The standoff foot in detail
+
+`cad/foot_fe.py` models one corner of the floor in solid elements: a 95 ×
+95 mm patch of the 5 mm floor, the pad, and the G10 standoff, meshed with
+gmsh in 10-node tetrahedra, 1.5 mm at the foot. The cut edges of the patch
+move as the whole-printer model says they do (CalculiX `*SUBMODEL`). The top
+of the standoff carries the force the frame puts into it, taken from a run
+of the frame alone on fixed feet. No moment is applied at the top, so the
+standoff is a cantilever. The frame's resistance to rotation, which lowers
+the moment at the foot, is left out, so the moment at the seat is
+overstated (by about half). All four corners are run, in X, Y and Z, at
+Q = 10 and 20.
+
+**The joint modelled:**
+
+- a pad 50 mm across and 12 mm high, machined in one piece with the floor,
+  with a 3 mm fillet at its base: no weld, and no hole through the floor;
+- the standoff, 30 mm G10 with a 9 mm bore, sitting on the pad;
+- one M8 A4-80 bolt down through the standoff into a 1.5D (12 mm) helical
+  insert in a blind hole in the pad, 14 mm deep, leaving 3 mm of floor
+  under it;
+- the seat bonded in the model, which holds while the preload keeps it
+  closed (checked by hand, below).
+
+**Results, Q = 10, worst corner** (the pad and floor peaks are clear of the
+mounting foot; the margins are on ultimate, which governs):
+
+| Case | Pad, at the fillet | Floor, next to the pad | Floor, over the mounting foot |
+|---|---|---|---|
+| X | 88 MPa, +0.27 | 81 MPa, +0.38 | Lower than the pad |
+| Y | 86 MPa, +0.30 | 79 MPa, +0.41 | Lower than the pad |
+| Z | 107 MPa, +0.04 | — | 117 MPa, **−0.05** (+0.03 on yield) |
+
+At Q = 20 the pad is −0.20 and the floor over the foot −0.31, in Z. A
+finer mesh (1.1 mm) changes these results by 2 % in X and Y, and by up to
+8 % in Z; the table gives the finer values.
+
+**The seat and the bolt** (hand check in the same script):
+
+| Item | Worst case | Result |
+|---|---|---|
+| Moment at the seat (cantilever) | X, Q = 20 | 36 N·m |
+| Preload to keep the seat closed | X, Q = 20 | 9.9 kN against 11.5 kN, the lowest preload: margin +0.16 (+0.65 at Q = 10) |
+| Bolt tension, the highest preload plus the load | Z, Q = 20 | 21.9 kN, at the bolt's proof load (22.0 kN); 29.3 kN ultimate |
+| G10 under the seat | X, Q = 20 | 44 MPa, against 415 MPa flatwise compressive strength |
+| G10 standoff | X, Q = 10 | 12 MPa, margin +6.7 |
+
+The preload is 70 % of proof (15.4 kN) with ±25 % scatter for a torque
+wrench. The bolt reaches its proof load only at the top of that scatter;
+tightening with a calibrated wrench, or by torque and angle, keeps it below.
+
+**What was compared:**
+
+| Variant | Effect |
+|---|---|
+| No pad (the standoff straight on the 5 mm floor) | Floor 55–60 MPa in X and Y, 132 MPa in Z (margin −0.15). Lower in X and Y, but the 5 mm floor cannot hold the bolt's thread, so the bolt would go through the floor: a leak path. |
+| A welded pad instead of one machined with the floor | The heat-affected zone limits the floor to 165 MPa ultimate (24 ksi, Aluminum Design Manual): margin −0.21 in X even at Q = 10 |
+| The mounting feet under the standoffs instead of at the floor corners | Worse: the chamber's own inertia then enters the floor through a small foot right under the pad, which reaches 380–400 MPa. The global margins hardly change (chamber +0.04), and the first mode rises to 76 Hz. |
+
+**What this means.** The joint itself passes at Q = 10: the pad, the seat,
+the bolt and the standoff. What governs is the floor where the chamber is
+held, over the corner of the mounting foot. The model holds the chamber by
+four rigid 20 mm patches under the floor corners. That is a placeholder,
+and a rigid patch with a sharp edge concentrates stress (its edge is a
+singularity, left out of the table). The flight mounting interface is not
+designed yet. It needs its own design and model before CDR, for example a
+foot under each corner that spreads over a larger area, or a floor
+thickened at the corners.
 
 ## 7. Document changes
 
@@ -186,9 +253,14 @@ profile in 6061-T6 (or to show, from the supplier's certificate, that its
 - The paper's limitations: the launch claim is by analysis only, with the
   GEVS analysis-only factors of safety.
 - From the results (section 6): frame profile in 6061-T6; G10 standoffs of
-  30 mm diameter, landing on doubler pads in the floor; lid 10 mm with
-  30 mm ribs (trade study 06). The CAD skeleton takes these when they are
-  agreed.
+  30 mm diameter, with a 9 mm bore; lid 10 mm with 30 mm ribs (trade study
+  06). The CAD skeleton takes these when they are agreed.
+- The standoff foot: a pad 50 mm across and 12 mm high, machined with the
+  floor (not welded), 3 mm fillet; one M8 A4-80 bolt into a 1.5D helical
+  insert, tightened to 15.4 kN with a calibrated wrench.
+- New open item: the flight mounting interface of the chamber (where and
+  how it is held), designed and modelled before CDR. It sets the floor
+  margin in Z.
 
 ## 8. Sources
 
@@ -208,7 +280,16 @@ profile in 6061-T6 (or to show, from the supplier's certificate, that its
   Wikipedia, 6063 aluminium alloy (minimums), <https://en.wikipedia.org/wiki/6063_aluminium_alloy>
 - G10: Polymershapes Acculam Epoxyglas G10/FR4 datasheet,
   <https://www.polymershapes.com/wp-content/uploads/2020/04/Polymershapes_Accurate_DataSheet-Acculam-Epoxyglas-G10-FR4.pdf>
-- Solver: CalculiX, <http://www.calculix.de/>
+- Solver: CalculiX, <http://www.calculix.de/>; mesher: gmsh, <https://gmsh.info/>
+- Welded 6061-T6, 24 ksi ultimate: Aluminum Association, Aluminum Design
+  Manual 2015 errata, <https://www.aluminum.org/sites/default/files/2021-10/ADM2015Errata%239.pdf>;
+  ESAB, "How to pass the tensile test with 6061-T6 aluminum",
+  <https://esab.com/us/nam_en/esab-university/blogs/how-to-pass-the-tensile-test-with-6061-t6-aluminum/>
+- G10 flatwise compressive strength above 415 MPa: the Polymershapes
+  Acculam datasheet above
+- M8 helical insert, 1.5D = 12 mm: E-Z Lok, <https://www.ezlok.com/ezcoil-insert-40815>
+- Bolt: ISO 3506-1, stainless steel fasteners, property class A4-80 (0.2 %
+  proof stress 600 MPa)
 
 ## 9. Change log
 
@@ -217,3 +298,4 @@ profile in 6061-T6 (or to show, from the supplier's certificate, that its
 | 29 Dec 2026 | Draft. |
 | 30 Dec 2026 | Stainless mass from the updated budget of trade study 06 (44 kg). |
 | 30 Dec 2026 | Results: the load cases run in CalculiX (`cad/chamber_fe.py`). As drawn the printer fails LC3 and LC0; a 10 mm lid, 30 mm ribs, 30 mm standoffs and a 6061-T6 frame pass every case at Q = 10. |
+| 30 Dec 2026 | The standoff foot modelled in detail (`cad/foot_fe.py`): the pad, seat and bolt pass at Q = 10; the floor over the mounting foot is at −0.05 in Z, so the mounting interface is a new open item. |
