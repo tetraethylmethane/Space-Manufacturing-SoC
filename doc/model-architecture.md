@@ -209,6 +209,21 @@ kind, one full window, random weights) gives:
 - No hook sees a stored activation that is flipped: it stays in range, and
   the checksum is computed from the input as the layer reads it. Activations
   live in the data RAM, so in C1–C4 its ECC covers them; in C0 nothing does.
+- Repeated on a trained model (`inspect_fi.py --model --frame`, 300 flips
+  per kind on each of two frames, a good layer and a stringing layer; the
+  model was trained by `inspect_train.py` on synthetic images, so the
+  counts show that the tooling works on trained weights, not the flight
+  model's rates):
+
+  | Fault | Hooks off, verdict wrong: good / stringing frame | Hooks on, detected: good / stringing |
+  |---|---|---|
+  | Weight, bias, multiplier or shift bit | 3 / 2 | 300 / 300 |
+  | Activation byte | 0 / 1 | 0 / 0 |
+  | Accumulator | 0 / 0 | 217 / 218 |
+
+  The pattern is the random model's: the weight CRC catches every weight
+  fault, and a flipped stored activation gets through, for the data RAM's
+  ECC to cover.
 - Wrong-verdict counts are not representative yet: with random weights the
   global network decides most verdicts. They are repeated with the trained
   model. The same workload is used in the RTL campaigns
@@ -271,6 +286,41 @@ layer, where the firmware kicks the watchdog, so the chunks stay near the
 3. The two networks above trained from the teacher by distillation, then
    with quantization in the loop, and checked per class against the 90 %
    target.
+
+### 10.1 Pipeline
+
+`util/inspect_train.py` (PyTorch, CPU is enough) does step 3's training
+and the conversion to the firmware's integers. It does not yet distil from
+a teacher: it trains the two networks directly on the labels.
+
+```bash
+python util/inspect_train.py train --data DIR --out model.npz
+python util/inspect_ref.py check --model model.npz      # C kernels against it, bit for bit
+python util/inspect_ref.py gen --model model.npz        # writes sw/c/inspect/inspect_*.h
+```
+
+- **Data:** a directory with `labels.csv` (image, label, and optionally
+  which of the 20 patches show the defect) and the images. Each image is
+  converted to greyscale and framed to 320×240 as the capture window
+  would frame it. Network inputs are computed by the same integer code as
+  the firmware (`inspect_ref.patch_input` and `global_input`), so training
+  sees exactly what the chip sees. Validation is split by image, per class.
+- **Training:** float training with batch normalization, then the batch
+  normalization folded into the convolutions, then quantization-aware
+  fine-tuning that rounds weights (per output channel) and activations (per
+  tensor, ReLU6 on 0–127) to the export's own scales. Augmentation: flips
+  and contrast, on the integer inputs.
+- **Export:** int8 weights in the kernels' layouts, int32 biases,
+  requantization multipliers and shifts, range-check bounds profiled on the
+  training inputs, and per-class verdict thresholds tuned on the validation
+  images. The model is an `.npz` of plain arrays; the `.json` next to it has
+  the confusion matrix and per-class accuracy, computed through the
+  firmware's own verdict logic.
+- **Checked on synthetic images** (`inspect_train.py synth`, 60 per class;
+  they test the pipeline, not the model): the integer model agrees with the
+  quantized float model on 100 % of validation patches and frames; the C
+  kernels match it bit for bit with every hook combination; the exported
+  model is 16.7 KB with the checksums, multipliers and shifts.
 
 ## 11. Open items
 

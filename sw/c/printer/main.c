@@ -68,6 +68,13 @@ static void fi_result(void) {
     puts("FI: RESYNC\n");
     syswdt_reset(SYSWDT_BASE);
   }
+  // Work done and decisions made, for the campaign's work-to-failure and
+  // decision-error counts: layers inspected and the verdict bits.
+  puts("FI: LAYERS ");
+  puthex(layer_inspected());
+  puts(" VERDICTS ");
+  puthex(layer_verdicts());
+  putchar('\n');
   puts("FI: RESULT ");
   puthex(sig);
   puts(" ALERTS ");

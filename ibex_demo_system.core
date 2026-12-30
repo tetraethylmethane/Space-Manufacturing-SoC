@@ -91,6 +91,7 @@ filesets:
       - dv/blocks/xadc_model.sv: { file_type: systemVerilogSource }
       - dv/blocks/qspi_flash_model.sv: { file_type: systemVerilogSource }
       - dv/blocks/ov7670_model.sv: { file_type: systemVerilogSource }
+      - dv/verilator/fault_inject_periph.svh: { file_type: systemVerilogSource, is_include_file: true }
       - dv/verilator/fault_inject.sv: { file_type: systemVerilogSource }
       - dv/verilator/sem_model.sv: { file_type: systemVerilogSource }
       - dv/verilator/printer_model.sv: { file_type: systemVerilogSource }

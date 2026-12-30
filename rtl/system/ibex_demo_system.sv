@@ -165,7 +165,10 @@ module ibex_demo_system #(
   localparam bit CoreLockstep  = HardenConfig == 3;
   localparam bit CoreBusIntg   = HardenConfig == 3;
   localparam bit CoreTmr       = HardenConfig == 4;
-  localparam bit PeriphTmr     = HardenConfig >= 2;
+  // C2 and C3 only: with the voted peripheral state C4 needs about 37,000
+  // LUTs, more than the XC7S50's 32,600 (31 Dec 2026), so its peripherals
+  // are plain.
+  localparam bit PeriphTmr     = HardenConfig == 2 || HardenConfig == 3;
 
   localparam logic [31:0] DEBUG_START    = soc_pkg::DEBUG_BASE;
   localparam logic [31:0] DEBUG_MASK     = ~(soc_pkg::DEBUG_SIZE-1);

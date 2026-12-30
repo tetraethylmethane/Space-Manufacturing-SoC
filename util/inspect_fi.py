@@ -28,7 +28,12 @@ question asked where it is cheap: it gives the network's own masking and the
 hooks' coverage, for memory faults the C1-C4 ECC would correct. A small RTL
 campaign (sw/c/tests/fi_inspect) checks it on the core.
 
+With --model the faults go into a trained model (.npz from
+util/inspect_train.py) instead of the random one, and --frame runs it on a
+layer image instead of the synthetic test frame.
+
 Usage: python util/inspect_fi.py [--runs N] [--seed S] [--jobs J] [--out CSV]
+                                 [--model M.npz] [--frame IMAGE]
 """
 import argparse
 import csv
@@ -56,9 +61,13 @@ def flip(v, bit, width):
     return u - (1 << width) if u >> (width - 1) else u
 
 
-def init(seed):
-    model = R.make_model(seed)
-    win = R.test_frame()
+def init(seed, model_path=None, frame_path=None):
+    model = R.load_model(model_path) if model_path else R.make_model(seed)
+    if frame_path:
+        from inspect_train import load_frame
+        win = load_frame(frame_path)
+    else:
+        win = R.test_frame()
     M['model'], M['win'] = model, win
     M['golden'] = R.inspect(model, win)
     M['crc'] = {n: [R.crc32(R.layer_bytes(L)) for L in model[n]['layers']] for n in ('patch', 'global')}
@@ -203,12 +212,15 @@ def main():
     ap.add_argument('--runs', type=int, default=300, help='faults per kind')
     ap.add_argument('--seed', type=int, default=1)
     ap.add_argument('--model-seed', type=int, default=1, help='as inspect_ref.py gen --seed')
+    ap.add_argument('--model', help='trained model (.npz) instead of the random one')
+    ap.add_argument('--frame', help='layer image to inspect instead of the synthetic test frame')
     ap.add_argument('--jobs', type=int, default=max(1, (os.cpu_count() or 2) - 1))
     ap.add_argument('--out', default=os.path.join(R.REPO, 'results/fault_injection/fi_inspect_sw.csv'))
     a = ap.parse_args()
-    init(a.model_seed)
+    init(a.model_seed, a.model, a.frame)
+    print(f'golden verdict {M["golden"]["verdict"]}, margin {M["golden"]["margin"]}')
     plan = make_plan(M['model'], a.runs, a.seed)
-    with mp.Pool(a.jobs, initializer=init, initargs=(a.model_seed,)) as pool:
+    with mp.Pool(a.jobs, initializer=init, initargs=(a.model_seed, a.model, a.frame)) as pool:
         res = pool.map(one, plan, chunksize=8)
     with open(a.out, 'w', newline='') as f:
         w = csv.writer(f)

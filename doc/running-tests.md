@@ -66,7 +66,23 @@ folder per configuration:
 
 Do not use `build_dram_board_c4_40`; that build misses timing.
 
-For each folder:
+**With the script (recommended).** Close PuTTY, then for each folder:
+
+```powershell
+.\util\board_run.ps1 -Dir build_dram_board_c2_40 -Port COM5
+```
+
+with your board's COM port. It opens the port, programs the board, saves
+everything the board prints to `results/board/<folder>_<date>.log`, stops
+when the test has finished (or after 4 minutes), and checks the log with
+`util/check_board_log.py`. The check ends with `RESULT: PASS` or names what
+failed. Three checks need your eyes and are listed under *check by eye*:
+tick them on the checklist below. If the board was already programmed,
+add `-NoProgram` and press reset when the script says so.
+
+Send the five logs from `results/board/` and the filled checklist.
+
+**By hand, with PuTTY.** For each folder:
 
 1. Program the board, changing the folder name each time:
 
@@ -130,6 +146,25 @@ Also check:
 - **QSPI line:** it prints the flash ID, the first word and CR1. If CR1 bit 1
   (QUAD) is clear, it skips the quad read and says so. That is not a failure.
 
+### Checklist
+
+Fill one row per configuration. Most of it is in the script's output; the
+last three columns are by eye.
+
+| Item | C0 | C1 | C2 | C3 | C4 |
+|---|---|---|---|---|---|
+| Date and bitstream folder | | | | | |
+| `RESULT: PASS` from the script | | | | | |
+| `PASS ecc` and `PASS ecc_dram` (C0: `SKIP`) | | | | | |
+| Restarts with causes 1, 2 and 4 | | | | | |
+| XADC: die °C, VCCINT, VCCAUX, VCCBRAM (mV) | | | | | |
+| `tguard` status (bits 8 and 9 set, die clear) | | | | | |
+| QSPI: QUAD set or skipped | | | | | |
+| LED 4 toggles once a second | | | | | |
+| RGB LEDs fade in opposite directions | | | | | |
+| Knob moves VP/VN between 0 and about 1,000 mV | | | | | |
+| Anything unexpected (last line if it stopped) | | | | | |
+
 ### If something fails
 
 | Line | Likely cause |
@@ -152,6 +187,19 @@ This injects 200 bit flips into the FPGA's own configuration memory and
 records whether the SEM controller repairs each one. The jumper does not
 matter for this test.
 
+With the script, PuTTY closed:
+
+```powershell
+.\util\board_run.ps1 -Dir build_dram_board_sem -Port COM5
+```
+
+It programs the board, records the log in `results/board/`, stops after the
+summary (or after 15 minutes), and checks it: the counts, a 95 % interval
+for the correction rate and the correction latency. It also writes every
+injection to a CSV next to the log. Send the log and the CSV.
+
+By hand:
+
 1. Program the board:
 
    ```powershell
@@ -167,12 +215,11 @@ matter for this test.
 sem_campaign: observing, heartbeats <n>
 MF ... SN ... SC ... FC ... FS ...       (the controller's status report)
 sem_campaign: MF <hex>
-SEM 1 <frame> <word> <bit>
-corrected <clocks>
-SEM 2 ...
-corrected <clocks>
+SEM 0 <frame address, hex> <word> <bit> corrected <clocks>
+SEM 1 ... none
 ...
-injected 200, corrected <n>, uncorrectable <n>, not seen <n>, app errors <n>
+sem_campaign: injected 200, corrected <n>, uncorrectable <n>, not seen <n>, application wrong <n>
+sem_campaign: error counters: SEM corrections <n>, SEM uncorrectable <n>
 ```
 
 - Each injection ends in one of three ways:
@@ -404,8 +451,8 @@ bed, then the hot end.
 
 | Test | Keep |
 |---|---|
-| Board: periph_test on C0, C1, C2, C3, C4 | The five UART logs |
-| Board: SEM campaign | The UART log, including the summary |
+| Board: periph_test on C0, C1, C2, C3, C4 | The five logs in `results/board/` and the checklist (section 1) |
+| Board: SEM campaign | The log and its CSV in `results/board/` |
 | Anything that failed | The log, and the folder or command that produced it |
 
 Board results are summarised in `results/README.md`, with the date and the

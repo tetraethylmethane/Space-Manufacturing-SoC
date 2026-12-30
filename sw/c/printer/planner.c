@@ -13,6 +13,7 @@ static int32_t steps[4];   // motor positions that go with it
 static int32_t e_rem;      // E rounding carried between moves, steps x 1000
 static int32_t flow = 100;
 static int homed;
+static uint32_t referenced;  // axes homed since reset, abort or M84 (bit per PL_ axis)
 static int32_t park_from[3];
 
 static const uint32_t es_cfg = MOTION_CONFIG_ENDSTOP_HIGH | MOTION_CONFIG_ENDSTOP_STOP;
@@ -61,11 +62,13 @@ void planner_abort(void) {
   motion_run(0);
   DEV_WRITE(MOTION_ENABLE, 0);
   homed = 0;
+  referenced = 0;
 }
 
 void planner_disable(void) {
   DEV_WRITE(MOTION_ENABLE, 0);
   homed = 0;
+  referenced = 0;
 }
 
 void planner_set_pos(uint32_t mask, const int32_t pos[4]) {
@@ -253,7 +256,12 @@ static int move_one(const int32_t t[4], int32_t feed) {
         motion_push(a, interval, 0, (uint16_t)n, d[a] > 0);
       } else {
         carry[a] = 0;
-        motion_push(a, c > 0xFFFFFF ? 0xFFFFFF : c < MOTION_MIN_INTERVAL ? MOTION_MIN_INTERVAL : c, 0, 0, 0);
+        // A dwell, with DIR 1: away from every endstop (DIR 0 moves towards
+        // them). The motion block stops an axis whose endstop reads
+        // triggered while a segment with the endstop's DIR is active, steps
+        // or not, so a dwell with DIR 0 on Z, still on its endstop after G28,
+        // halted the first move in X and Y alone.
+        motion_push(a, c > 0xFFFFFF ? 0xFFFFFF : c < MOTION_MIN_INTERVAL ? MOTION_MIN_INTERVAL : c, 0, 0, 1);
       }
     }
     // Start once a few slices are queued on every axis, so all start together.
@@ -296,6 +304,25 @@ int planner_move(const int32_t t[4], int32_t feed) {
   int r = move_one(t, feed);
   p_record();
   return r;
+}
+
+// The H record: where the endstop triggered on the slow approach, in the
+// axis' steps and in um, in the coordinates the firmware held before this
+// homing (doc/chip-printer-spec.md, section 6). After a homing the trigger
+// point is 0, so on the next homing of the same axis the value is how far
+// the axis had drifted from where the firmware thought it was: steps lost
+// or gained, within the endstop's repeatability. The last field is 1 if the
+// axis had been homed before (since reset, an abort or M84), 0 if the value
+// means nothing.
+static void h_record(int axis, int32_t trig, int32_t steps_mm) {
+  static const char name[3][2] = {"X", "Y", "Z"};
+  tel_begin('H');
+  tel_str(name[axis]);
+  tel_int(trig);
+  tel_int(div_round((int64_t)trig * 1000, steps_mm));
+  tel_int((referenced >> axis) & 1);
+  tel_end();
+  referenced |= 1u << axis;
 }
 
 // One homing approach of the motors in `ax` (bit per motor) by `dir`,
@@ -342,6 +369,7 @@ int planner_home(uint32_t mask) {
     r = home_axis(PL_Z, 1u << AX_Z, dz, (MAX_Z_UM + 5000) / 1000 * STEPS_MM_Z,
                   HOME_BACKOFF_UM * STEPS_MM_Z / 1000, iv_z);
     if (r) return r;
+    h_record(PL_Z, motion_position(AX_Z), STEPS_MM_Z);
     pos_um[PL_Z] = 0;
     steps[AX_Z] = 0;
     motion_set_position(AX_Z, 0);
@@ -353,12 +381,15 @@ int planner_home(uint32_t mask) {
     r = home_axis(PL_X, 3u, dx, (MAX_X_UM + 5000) / 1000 * STEPS_MM_AB,
                   HOME_BACKOFF_UM * STEPS_MM_AB / 1000, iv_xy);
     if (r) return r;
+    // A = (X + Y) and B = (X - Y) in steps, so X is half of A + B.
+    h_record(PL_X, div_round((int64_t)motion_position(AX_A) + motion_position(AX_B), 2), STEPS_MM_AB);
   }
   if (mask & (1u << PL_Y)) {
     static const int dy[3] = {0, 1, 0};
     r = home_axis(PL_Y, 3u, dy, (MAX_Y_UM + 5000) / 1000 * STEPS_MM_AB,
                   HOME_BACKOFF_UM * STEPS_MM_AB / 1000, iv_xy);
     if (r) return r;
+    h_record(PL_Y, div_round((int64_t)motion_position(AX_A) - motion_position(AX_B), 2), STEPS_MM_AB);
   }
   if (mask & ((1u << PL_X) | (1u << PL_Y))) {
     // Both are referenced once both have been homed; homing one moves the

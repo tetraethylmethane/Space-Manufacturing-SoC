@@ -23,7 +23,7 @@ One parameter, `HardenConfig`, selects what is hardened
 | C1 | Register-file ECC | ECC on main RAM (39/32 Hsiao), scrubber |
 | C2 | C1 + hardened core (PC increment check, multi-bit enables, response checks) and shadow CSRs; peripheral state registers voted (since 30 Dec 2026) | As C1 |
 | C3 | C2 + lockstep (a second core two cycles behind) + bus integrity bits | As C1, check bits passed to the core |
-| C4 | Three C2 cores, outputs voted bit by bit | As C1 |
+| C4 | Three C2 cores, outputs voted bit by bit; peripherals not voted (they do not fit, see below) | As C1 |
 
 Ibex ties all of these to `SecureIbex`. A vendor patch
 (`vendor/patches/lowrisc_ibex/0002-Separate-hardening-switches.patch`) gives
@@ -101,6 +101,47 @@ CoreXY compare in the motion block; the C4 40 MHz build is from 24 Dec.
 Before the rebuild C0 to C3 had +0.059, +1.107, +0.407 and +0.558 ns, and
 C4 at 35 MHz +0.455 ns: placement alone moves the slack by
 this much, so the differences are not attributed to the change.
+
+### With the voted peripheral state (31 Dec 2026)
+
+C2 and C3 vote the state registers of the motion, PWM, heater watchdog,
+thermal interlock and system watchdog blocks (`tmr_reg`, error counter
+event 15). Board builds again, same settings:
+
+| | C2 40 MHz | C3 40 MHz | C4 35 MHz |
+|---|---|---|---|
+| LUTs | 22,899 (+79 %) | 26,211 (+104 %) | 26,985 (+110 %) |
+| LUTs before (29 Dec) | 16,749 | 20,368 | 26,839 |
+| FFs | 18,608 | 21,379 | 19,157 |
+| BRAM tiles | 74.5 | 74.5 | 74.5 |
+| WNS | +0.354 ns | +0.060 ns | +0.477 ns |
+
+Percentages are against C0 (12,820). Where the voting goes, from the
+hierarchical utilisation of the routed C2 build against C1 (no voting):
+
+| Block | C1 LUTs | C2 LUTs | Added |
+|---|---|---|---|
+| Motion (4 axes and the CoreXY limits) | 1,468 | 3,200 | +1,732 |
+| PWM (16 channels, about 140 each) | 390 | 2,667 | +2,277 |
+| Thermal interlock | 328 | 1,095 | +767 |
+| System watchdog | 74 | 700 | +626 |
+| Heater watchdog | 87 | 354 | +267 |
+| Total | | | about +5,670 |
+
+Most of it is the voter and the mismatch detector on every state bit, which
+the `keep` attributes stop the tools from sharing. C4 is built **without**
+the voted peripherals: with them it needed 36,957 LUTs, more than the
+XC7S50's 32,600, and placement failed. Its peripherals are plain, as in C1.
+Voting only the safety-related state in C4 (the watchdogs, the thermal
+interlock and the four heater channels, about 2,200 LUTs) would bring it to
+about 29,000 LUTs, 89 % of the device, where 35 MHz is not assured. That,
+or a larger device, is future work. C4's debug module also grew from about
+1,000 to 3,347 LUTs in the failed build, not yet explained.
+
+The like-for-like cost of the core mechanisms is therefore the 29 Dec table
+above (C2 +31 %, C3 +59 %, C4 +109 %); the peripheral voting adds a further
+6,150 LUTs in C2 and 5,843 in C3 (48 % and 46 % of C0); the block total
+above is smaller because the rest is spread through the design.
 
 C4 no longer meets 40 MHz. Its worst path runs from one core's instruction
 register to the write port of the instruction RAM's check bits, and three
