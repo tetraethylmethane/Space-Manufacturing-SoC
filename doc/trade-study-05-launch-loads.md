@@ -123,7 +123,8 @@ chamber under one atmosphere, for trade study 06. The model:
   (Misumi HFS5-2020: 183 mm², 7,420 mm⁴), on four G10 standoffs on the floor;
 - everything else as point masses where it is mounted, with the launch locks
   in place; heaters, insulation and tubing spread over the walls;
-- fixed at four 20 mm feet under the floor corners;
+- fixed at four feet under the floor corners (20 mm as first drawn, 50 mm
+  bosses since 31 Dec 2026, see "The mounting foot");
 - 19.0 kg as drawn, which matches the 18.9 kg of trade study 06.
 
 For LC3 the printer is treated as two subsystems, each with its own modal
@@ -243,6 +244,64 @@ designed yet. It needs its own design and model before CDR, for example a
 foot under each corner that spreads over a larger area, or a floor
 thickened at the corners.
 
+### The mounting foot
+
+The foot was redesigned and both models were run again
+(`FE_FOOT_W=50 FE_FOOT_BOSS=12`):
+
+- each corner of the floor carries a boss on its underside, 50 mm square
+  from the wall's mid-surface (about 52 mm from the outside corner) and 12
+  mm deep, machined in one piece with the floor, with a 3 mm fillet where
+  it meets the 5 mm floor;
+- the boss's bottom face is the mounting face, bolted to the launch adapter
+  into blind holes (helical inserts, as in the pad), so nothing passes
+  through the floor;
+- the standoff's pad now stands over the boss, so the frame's load goes
+  straight down into the mount instead of across the 5 mm floor.
+
+In the local model the boss's bottom face is the fixed face, so the rigid
+patch's sharp edge is now 12 mm below the floor (its edge band is still
+left out of the table, as before). The whole-printer model holds the same
+50 mm patches.
+
+**Results, local model, all four corners** (margins on ultimate, which
+governs; 1.5 mm mesh):
+
+| Part | Q = 10 | Q = 20 |
+|---|---|---|
+| Boss, at its centre under the standoff (Z) | 52 MPa, +1.14 | 74 MPa, +0.51 |
+| Floor, next to the pad (Z) | 47 MPa, +1.40 | 66 MPa, +0.69 |
+| Pad, at the fillet (Z) | 45 MPa, +1.46 | 64 MPa, +0.74 |
+| Standoff (X) | 12 MPa, +6.9 | 17 MPa, +4.5 |
+
+X and Y are lower than Z everywhere. The seat and bolt checks are as
+before: the preload keeps the seat closed with margin +0.16 at Q = 20 in X,
+and the bolt reaches 21.9 kN at the top of the torque scatter in Z at
+Q = 20, so the calibrated wrench is still needed.
+
+**Results, whole printer** (proposed sizes and these feet):
+
+| Case | Result | Pass? |
+|---|---|---|
+| LC0 | Viewport 0.169 mm; chamber +0.62 on ultimate | Yes |
+| LC1 | First mode 76.3 Hz (was 68.9) | Yes |
+| LC2 | Lowest margin +3.15, the frame in X | Yes |
+| LC3, Q = 10 | Frame +0.88, standoffs +0.97, chamber +1.09 | Yes |
+| LC3, Q = 20 | Frame +0.33, standoffs +0.39, chamber +0.48 | Yes |
+
+The stiffer mount raises the chamber's own modes, so its Miles load rises
+(X 128 g against 107 g at Q = 10), but the floor around the standoffs is no
+longer the weak part. In this model the standoff's foot node is inside the
+fixed patch, so the floor there is checked by the local model only.
+
+**Cost:** four bosses add about 0.36 kg, and the floor is machined from a
+plate at least 29 mm thick (12 mm pad, 5 mm floor, 12 mm boss).
+
+**What this means.** With this mount every part passes LC1–LC3 at Q = 10,
+and at Q = 20 as well. What is left is the launch adapter itself (its bolt
+pattern and stiffness), which the rideshare provider's interface sets; a
+flexible adapter would lower the chamber's loads and is not counted.
+
 ## 7. Document changes
 
 - PR-STR-02: "The printer, in its launch configuration, shall show positive
@@ -258,9 +317,10 @@ thickened at the corners.
 - The standoff foot: a pad 50 mm across and 12 mm high, machined with the
   floor (not welded), 3 mm fillet; one M8 A4-80 bolt into a 1.5D helical
   insert, tightened to 15.4 kN with a calibrated wrench.
-- New open item: the flight mounting interface of the chamber (where and
-  how it is held), designed and modelled before CDR. It sets the floor
-  margin in Z.
+- The flight mounting interface of the chamber: a 50 mm square boss,
+  12 mm deep, under each floor corner, machined with the floor, 3 mm
+  fillet, bolted to the adapter into blind helical inserts. Open: the
+  adapter's bolt pattern, from the rideshare provider's interface.
 
 ## 8. Sources
 
@@ -299,3 +359,4 @@ thickened at the corners.
 | 30 Dec 2026 | Stainless mass from the updated budget of trade study 06 (44 kg). |
 | 30 Dec 2026 | Results: the load cases run in CalculiX (`cad/chamber_fe.py`). As drawn the printer fails LC3 and LC0; a 10 mm lid, 30 mm ribs, 30 mm standoffs and a 6061-T6 frame pass every case at Q = 10. |
 | 30 Dec 2026 | The standoff foot modelled in detail (`cad/foot_fe.py`): the pad, seat and bolt pass at Q = 10; the floor over the mounting foot is at −0.05 in Z, so the mounting interface is a new open item. |
+| 31 Dec 2026 | The mounting foot redesigned as a 50 mm boss under each corner, machined with the floor: every part passes at Q = 10 (lowest +0.88, the frame) and at Q = 20 (lowest +0.33). |

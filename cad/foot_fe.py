@@ -22,7 +22,11 @@ Needs gmsh (pip install gmsh) and ccx (CCX env var or on the PATH).
 Options (environment): FE_PAD_D (pad diameter, default 50 mm), FE_PAD_H (pad
 height above the floor, default 12 mm; 0 puts the standoff straight on the
 floor), FE_PAD_R (fillet at the pad's base, default 3 mm), FE_FOOT_H (element
-size at the foot, default 1.5 mm), FE_FOOT_CASES
+size at the foot, default 1.5 mm), FE_FOOT_BOSS (depth of a mounting boss
+machined on the floor's underside over the corner foot, default 0: the foot is
+a fixed patch of the floor itself; the boss's bottom face is then the fixed
+face), FE_FOOT_BOSS_R (fillet where the boss meets the floor, default 3 mm),
+FE_FOOT_W as for chamber_fe.py, FE_FOOT_CASES
 (default q10,q20), FE_FOOT_CORNERS (default all four, e.g. "++,+-"), and
 FE_FEET as for chamber_fe.py (corner or standoff).
 The global model is built with the proposed sizes unless FE_LID_T etc. are set.
@@ -39,12 +43,15 @@ import chamber_fe as fe   # noqa: E402
 PAD_D = float(os.environ.get('FE_PAD_D', 50))
 PAD_H = float(os.environ.get('FE_PAD_H', 12))
 PAD_R = float(os.environ.get('FE_PAD_R', 3))
+BOSS_H = float(os.environ.get('FE_FOOT_BOSS', 0))
+BOSS_R = float(os.environ.get('FE_FOOT_BOSS_R', 3))
 CASES = os.environ.get('FE_FOOT_CASES', 'q10,q20').split(',')
 CORNERS = os.environ.get('FE_FOOT_CORNERS', '++,+-,-+,--').split(',')
 
 T = fe.WALL
 Z_BOT, Z_TOP = fe.Z_FLOOR - T / 2, fe.Z_FLOOR + T / 2      # floor faces, -63 and -58
 Z_PAD = Z_TOP + PAD_H                                      # standoff seat
+Z_FIX = Z_BOT - BOSS_H                                     # fixed face of the mounting foot
 SO_R = fe.SO_D / 2
 BORE_R = 4.5        # clearance for M8 through the standoff
 TAP_R, TAP_L = 4.0, 14.0   # M8 helical insert, 1.5D = 12 mm, hole 14 mm deep
@@ -87,6 +94,29 @@ def mesh(sx, sy):
             al = occ.fillet([al], edges, [PAD_R])[0][1]
         tap = occ.addCylinder(cx, cy, Z_PAD - TAP_L, 0, 0, TAP_L, TAP_R)
         al = occ.cut([(3, al)], [(3, tap)])[0][0][1]
+    if BOSS_H > 0 and fe.FEET_AT == 'corner':
+        # The mounting foot as a boss under the corner, from the foot's inner
+        # edge out to the patch's cut, filleted where it meets the floor.
+        e = fe.HX - fe.FOOT
+        bx = sorted((sx * e, sx * CUT_OUT))
+        by = sorted((sy * e, sy * CUT_OUT))
+        boss = occ.addBox(bx[0], by[0], Z_FIX, bx[1] - bx[0], by[1] - by[0], BOSS_H)
+        (al,), _ = occ.fuse([(3, al)], [(3, boss)])
+        al = al[1]
+        occ.synchronize()
+        if BOSS_R > 0:
+            # the two inner edges of the boss at the floor's underside
+            edges = []
+            for _, ed in gmsh.model.getEntitiesInBoundingBox(min(xs + bx) - 1, min(ys + by) - 1, Z_BOT - 0.01,
+                                                             max(xs + bx) + 1, max(ys + by) + 1, Z_BOT + 0.01, 1):
+                b0 = gmsh.model.getBoundingBox(1, ed)
+                mx, my = (b0[0] + b0[3]) / 2, (b0[1] + b0[4]) / 2
+                on_x = abs(abs(mx) - e) < 0.01 and abs(b0[0] - b0[3]) < 0.01
+                on_y = abs(abs(my) - e) < 0.01 and abs(b0[1] - b0[4]) < 0.01
+                inside = sx * mx >= e - 0.01 and sy * my >= e - 0.01
+                if (on_x or on_y) and inside:
+                    edges.append(ed)
+            al = occ.fillet([al], edges, [BOSS_R])[0][1]
     so = occ.addCylinder(cx, cy, Z_PAD, 0, 0, -Z_PAD, SO_R)
     if PAD_H > 0:
         bore = occ.addCylinder(cx, cy, Z_PAD, 0, 0, -Z_PAD, BORE_R)
@@ -219,9 +249,11 @@ def local_inp(nodes, els, sx, sy, frd, force, gf, gc, vec):
         ax, ay = sx * x, sy * y
         if z > -tol and (x - cx) ** 2 + (y - cy) ** 2 <= (SO_R + tol) ** 2:
             top.append(n)
-        elif abs(z - Z_BOT) < tol and on_foot(x - cx, y - cy, ax, ay, tol):
+        elif abs(z - Z_FIX) < tol and on_foot(x - cx, y - cy, ax, ay, tol):
             foot.append(n)
-        elif min(abs(ax - CUT_IN), abs(ax - CUT_OUT), abs(ay - CUT_IN), abs(ay - CUT_OUT)) < tol:
+        elif z > Z_BOT - tol and min(abs(ax - CUT_IN), abs(ax - CUT_OUT), abs(ay - CUT_IN), abs(ay - CUT_OUT)) < tol:
+            # the floor's cut faces; a boss's cut faces are left free (in the
+            # global model the boss's region is fixed)
             cut.append(n)
     ref, rot = max(nodes) + 1, max(nodes) + 2
     lines = ['*HEADING', 'Standoff foot %s%s' % ('+-'[sx < 0], '+-'[sy < 0]), '*NODE']
@@ -270,8 +302,10 @@ def peaks(dat, nodes, els, sx, sy):
         ax, ay = sx * x, sy * y
         if mat[e] == 'G10':
             part = 'standoff'
-        elif z < Z_BOT + 3 and near_foot_edge(x - cx, y - cy, ax, ay):
-            part = 'foot edge'   # edge of the fixed mounting patch: a singularity of the support
+        elif z < Z_FIX + 3 and near_foot_edge(x - cx, y - cy, ax, ay):
+            part = 'foot edge'   # edge of the fixed mounting face: a singularity of the support
+        elif z < Z_BOT:
+            part = 'boss'
         else:
             part = 'floor' if z < Z_TOP else 'pad'
         if v > best.get(part, (0,))[0]:
@@ -311,6 +345,10 @@ def main():
     print('foot: pad %s, standoff %g mm G10 %g mm long; global model %.1f kg, feet at the %ss' % (
         ('%g mm dia x %g mm, fillet %g mm, machined with the floor' % (PAD_D, PAD_H, PAD_R)) if PAD_H > 0
         else 'none, standoff on the 5 mm floor', fe.SO_D, -Z_PAD, total, fe.FEET_AT))
+    if fe.FEET_AT == 'corner':
+        print('mounting foot: %g mm square from the wall%s' % (
+            fe.FOOT, (', a boss %g mm deep under the floor, fillet %g mm' % (BOSS_H, BOSS_R)) if BOSS_H > 0
+            else ', a fixed patch of the floor'))
     meshes = {}
     for c in CORNERS:
         sx, sy = (1 if c[0] == '+' else -1), (1 if c[1] == '+' else -1)
@@ -332,7 +370,7 @@ def main():
             f = forces[(sx, sy)]
             print('  corner %s%s: load on standoff top %6.0f %6.0f %6.0f N; seat moment %5.1f N m' % (
                 '+-'[sx < 0], '+-'[sy < 0], f[0], f[1], f[2], b['M'] / 1e3))
-            for part in ('floor', 'pad', 'standoff', 'foot edge'):
+            for part in ('floor', 'pad', 'boss', 'standoff', 'foot edge'):
                 if part in pk:
                     v, r, z = pk[part]
                     fu = G10_FU if part == 'standoff' else AL_FU
