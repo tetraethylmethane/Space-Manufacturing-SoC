@@ -17,6 +17,7 @@ filesets:
       - rtl/system/dm_top.sv
       - rtl/system/debounce.sv
       - rtl/system/gpio.sv
+      - rtl/system/tmr_reg.sv
       - rtl/system/pwm.sv
       - rtl/system/pwm_wrapper.sv
       - rtl/system/uart.sv

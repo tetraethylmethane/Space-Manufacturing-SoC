@@ -1,7 +1,7 @@
 // Block test for the thermal interlock at TGUARD_BASE. Three channels as in
 // the SoC (bed, chamber, die), with a 300-clock STALE reset value so stale
 // trips are quick. Samples are driven straight onto the sample port.
-module tb_tguard;
+module tb_tguard #(parameter bit Tmr = 1'b0);
   logic        clk = 1'b0, rst_n = 1'b0;
   logic        req = 1'b0, we = 1'b0;
   logic [3:0]  be = '0;
@@ -34,7 +34,7 @@ module tb_tguard;
 
   thermal_guard #(
     .Channels(N), .PwmWidth(16), .ChanAddr(CAddr), .ChanMask(CMask),
-    .ChanLo(CLo), .ChanHi(CHi), .DefaultStale(DefStale)
+    .ChanLo(CLo), .ChanHi(CHi), .DefaultStale(DefStale), .Tmr(Tmr)
   ) dut (
     .clk_i          (clk),
     .rst_ni         (rst_n),
@@ -49,8 +49,14 @@ module tb_tguard;
     .sample_addr_i  (s_addr),
     .sample_data_i  (s_data),
     .allow_o        (allow),
-    .trip_o         (trip)
+    .trip_o         (trip),
+    .tmr_err_o      ()
   );
+  `include "tmr_upset.svh"
+  if (Tmr) begin : g_upsets
+    `TMR_UPSETS(dut.tmr_err_o, 23, 4, 0: `TMR_FLIP(dut.u_glob) 1: `TMR_FLIP(dut.g_chan[0].u_chan) 2: `TMR_FLIP(dut.g_chan[1].u_chan) 3: `TMR_FLIP(dut.g_chan[2].u_chan))
+  end
+
 
   // Reference model, written from the register description.
   bit          m_arm;
@@ -302,6 +308,10 @@ module tb_tguard;
     expect_reg(Allow, 32'h0000_8FFF, "ALLOW after a second reset");
     expect_reg(Trips, 0, "TRIPS after reset");
 
+    if (Tmr) begin
+      check(tmr_flips > 0, "no upsets were injected");
+      $display("  %0d upsets injected into the tmr copies, all outvoted", tmr_flips);
+    end
     finish("tb_tguard");
   end
 endmodule

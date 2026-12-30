@@ -1,13 +1,16 @@
 #!/usr/bin/env bash
 # Build and run the block testbenches in dv/blocks with Verilator.
-# Usage: run_block_tests.sh [timer|pwm|spi|i2c|xadc|motion|watchdog|qspi|cam|tguard|syswdt|errcnt|ramecc|ramecc_banked|reload|sem ...]   (default: all)
+# Usage: run_block_tests.sh [timer|pwm|spi|i2c|xadc|motion|watchdog|qspi|cam|tguard|syswdt|errcnt|ramecc|ramecc_banked|reload|sem|
+#                           pwm_tmr|motion_tmr|watchdog_tmr|tguard_tmr|syswdt_tmr ...]   (default: all)
+# A name ending in _tmr builds that block with Tmr = 1 (voted state, C2 and up)
+# and runs its testbench with random upsets injected into the voted copies.
 # Exits non-zero if any testbench fails to build or does not print PASS.
 set -uo pipefail
 repo="$(cd "$(dirname "$0")/.." && pwd)"
 out="$HOME/space-am-soc-blocks"
 prim="$repo/vendor/lowrisc_ip/ip/prim/rtl"
 
-common=("$repo/rtl/system/soc_pkg.sv")
+common=("$repo/rtl/system/soc_pkg.sv" "$repo/rtl/system/tmr_reg.sv")
 declare -A srcs=(
   [timer]="$repo/vendor/lowrisc_ibex/shared/rtl/timer.sv"
   [pwm]="$repo/rtl/system/pwm.sv $repo/rtl/system/pwm_wrapper.sv"
@@ -28,20 +31,25 @@ declare -A srcs=(
 )
 
 blocks=("$@")
-[ ${#blocks[@]} -eq 0 ] && blocks=(timer pwm spi i2c xadc motion watchdog qspi cam tguard syswdt errcnt ramecc ramecc_banked reload sem)
+[ ${#blocks[@]} -eq 0 ] && blocks=(timer pwm spi i2c xadc motion watchdog qspi cam tguard syswdt errcnt ramecc ramecc_banked reload sem
+                                pwm_tmr motion_tmr watchdog_tmr tguard_tmr syswdt_tmr)
 
 failed=0
-for b in "${blocks[@]}"; do
-  dir="$out/$b"
+for name in "${blocks[@]}"; do
+  b="${name%_tmr}"
+  gen=()
+  [ "$b" != "$name" ] && gen=(-GTmr=1)
+  dir="$out/$name"
   mkdir -p "$dir"
   # shellcheck disable=SC2086
   if ! verilator --binary --timing -Wno-fatal -Wno-lint -Wno-style -j 2 \
-        --top-module "tb_$b" -Mdir "$dir" -I"$repo/dv/blocks" -I"$prim" \
+        --top-module "tb_$b" -Mdir "$dir" -I"$repo/dv/blocks" -I"$prim" "${gen[@]}" \
         "${common[@]}" ${srcs[$b]} "$repo/dv/blocks/tb_$b.sv" > "$dir/build.log" 2>&1; then
-    echo "FAIL tb_$b: build failed, see $dir/build.log"
+    echo "FAIL tb_$b${gen[*]:+ (Tmr=1)}: build failed, see $dir/build.log"
     failed=1
     continue
   fi
+  [ ${#gen[@]} -gt 0 ] && echo "tb_$b with Tmr=1 and upsets:"
   "$dir/Vtb_$b" | tee "$dir/run.log"
   grep -q "^PASS tb_$b" "$dir/run.log" || failed=1
 done

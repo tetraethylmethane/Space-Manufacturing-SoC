@@ -50,7 +50,9 @@ module ibex_demo_system #(
   //   0  baseline
   //   1  register file ECC; main RAM ECC and scrubber
   //   2  1 + hardened core (PC increment check, data-independent timing,
-  //      multi-bit enables, response checks) and shadow CSRs
+  //      multi-bit enables, response checks) and shadow CSRs, and voted
+  //      state (tmr_reg) in the motion, PWM, heater watchdog, thermal
+  //      interlock and system watchdog blocks
   //   3  2 + lockstep core and bus integrity bits
   //   4  2 + three cores voting (no lockstep)
   parameter int unsigned        HardenConfig   = 0,
@@ -163,6 +165,7 @@ module ibex_demo_system #(
   localparam bit CoreLockstep  = HardenConfig == 3;
   localparam bit CoreBusIntg   = HardenConfig == 3;
   localparam bit CoreTmr       = HardenConfig == 4;
+  localparam bit PeriphTmr     = HardenConfig >= 2;
 
   localparam logic [31:0] DEBUG_START    = soc_pkg::DEBUG_BASE;
   localparam logic [31:0] DEBUG_MASK     = ~(soc_pkg::DEBUG_SIZE-1);
@@ -852,11 +855,17 @@ module ibex_demo_system #(
   logic [6:0]  xadc_daddr;
   logic [15:0] xadc_do;
   logic [PwmWidth-1:0] pwm_raw;
+  // A voted copy of a peripheral's state disagreed (C2 and up), per block:
+  // PWM, heater watchdog, thermal interlock, system watchdog, motion.
+  logic [4:0]          periph_tmr_err;
+  logic                periph_tmr_mismatch;
+  assign periph_tmr_mismatch = |periph_tmr_err;
 
   pwm_wrapper #(
     .PwmWidth     ( PwmWidth   ),
     .PwmCtrSize   ( PwmCtrSize ),
-    .BusAddrWidth ( 32         )
+    .BusAddrWidth ( 32         ),
+    .Tmr          ( PeriphTmr  )
   ) u_pwm (
     .clk_i (clk_sys_i),
     .rst_ni(rst_soc_n),
@@ -869,7 +878,8 @@ module ibex_demo_system #(
     .device_rvalid_o(device_rvalid[Pwm]),
     .device_rdata_o (device_rdata[Pwm]),
 
-    .pwm_o          (pwm_raw)
+    .pwm_o          (pwm_raw),
+    .tmr_err_o      (periph_tmr_err[0])
   );
 
   // Heater channels pass only while the watchdog and the thermal interlock
@@ -878,7 +888,8 @@ module ibex_demo_system #(
   assign pwm_o = pwm_raw & ~(HeaterMask & {PwmWidth{~heater_en}}) & tguard_allow;
 
   watchdog #(
-    .DefaultTimeout(WdogTimeout)
+    .DefaultTimeout(WdogTimeout),
+    .Tmr           (PeriphTmr)
   ) u_wdog (
     .clk_i (clk_sys_i),
     .rst_ni(rst_soc_n),
@@ -892,7 +903,8 @@ module ibex_demo_system #(
     .device_rdata_o (device_rdata[Wdog]),
 
     .heater_en_o(heater_en),
-    .expired_o  (wdog_expired)
+    .expired_o  (wdog_expired),
+    .tmr_err_o  (periph_tmr_err[1])
   );
 
   // The interlock listens to the XADC reads of xadc_host: the address of the
@@ -913,7 +925,8 @@ module ibex_demo_system #(
     .ChanMask    ({HeaterMask, ChamberHeaterMask, BedHeaterMask}),
     .ChanLo      ({12'd1895, 12'd64, 12'd64}),
     .ChanHi      ({12'd2911, 12'd4031, 12'd4031}),
-    .DefaultStale(TguardStale)
+    .DefaultStale(TguardStale),
+    .Tmr         (PeriphTmr)
   ) u_tguard (
     .clk_i (clk_sys_i),
     .rst_ni(rst_soc_n),
@@ -931,14 +944,16 @@ module ibex_demo_system #(
     .sample_data_i (xadc_do),
 
     .allow_o(tguard_allow),
-    .trip_o (tguard_trip)
+    .trip_o (tguard_trip),
+    .tmr_err_o(periph_tmr_err[2])
   );
 
   logic syswdt_reset;
 
   sys_wdt #(
     .DefaultTimeout(SysWdtTimeout),
-    .DefaultResync (TmrResync)
+    .DefaultResync (TmrResync),
+    .Tmr           (PeriphTmr)
   ) u_syswdt (
     .clk_i (clk_sys_i),
     .rst_ni(rst_sys_ni),
@@ -955,7 +970,8 @@ module ibex_demo_system #(
     .resync_i(tmr_mismatch),
     .pause_i(reload_busy),
     .rst_no (syswdt_rst_n),
-    .reset_o(syswdt_reset)
+    .reset_o(syswdt_reset),
+    .tmr_err_o(periph_tmr_err[3])
   );
 
   logic core_bus_err;
@@ -1024,7 +1040,7 @@ module ibex_demo_system #(
   );
 
   err_counters #(
-    .Events(15),
+    .Events(16),
     .Config(32'(HardenConfig))
   ) u_errcnt (
     .clk_i (clk_sys_i),
@@ -1038,7 +1054,7 @@ module ibex_demo_system #(
     .device_rvalid_o(device_rvalid[Fdir]),
     .device_rdata_o (device_rdata[Fdir]),
 
-    .event_i({dram_ue, dram_ce, sem_uncorrectable, sem_correction, reload_loaded, tmr_mismatch, ecc_ue, ecc_ce, syswdt_reset, tguard_trip,
+    .event_i({periph_tmr_mismatch, dram_ue, dram_ce, sem_uncorrectable, sem_correction, reload_loaded, tmr_mismatch, ecc_ue, ecc_ce, syswdt_reset, tguard_trip,
               wdog_expired, core_bus_err, alert_major_bus, alert_major_internal, alert_minor})
   );
 
@@ -1156,7 +1172,9 @@ module ibex_demo_system #(
     .sda_oe_o(i2c_sda_oe_o)
   );
 
-  motion u_motion (
+  motion #(
+    .Tmr(PeriphTmr)
+  ) u_motion (
     .clk_i (clk_sys_i),
     .rst_ni(rst_soc_n),
 
@@ -1171,7 +1189,8 @@ module ibex_demo_system #(
     .step_o   (motion_step_o),
     .dir_o    (motion_dir_o),
     .en_o     (motion_en_o),
-    .endstop_i(motion_endstop_i)
+    .endstop_i(motion_endstop_i),
+    .tmr_err_o(periph_tmr_err[4])
   );
 
   xadc_host #(

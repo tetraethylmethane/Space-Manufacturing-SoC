@@ -8,11 +8,16 @@
 // prescaler at +0x400+4n (one tick every prescale+1 clocks; reset 0). PWM
 // frequency = clock / ((prescale+1) * (max+1)): about 195 kHz at the reset
 // values, down to about 3 Hz for heaters switched by relays. Write-only.
+//
+// With Tmr set, every channel's registers and counters are held in tmr_reg
+// (three copies, voted, rewritten every clock), and tmr_err_o is high while
+// any copies disagree.
 module pwm_wrapper #(
   parameter int PwmWidth     = 12,
   parameter int PwmCtrSize   = 8,
   parameter int BusAddrWidth = 32,
-  parameter int BusDataWidth = 32
+  parameter int BusDataWidth = 32,
+  parameter bit Tmr          = 1'b0
 ) (
   input  logic clk_i,
   input  logic rst_ni,
@@ -27,8 +32,12 @@ module pwm_wrapper #(
   output logic [BusDataWidth-1:0] device_rdata_o,
 
   // Collected output of all PWMs.
-  output logic [PwmWidth-1:0] pwm_o
+  output logic [PwmWidth-1:0] pwm_o,
+  output logic                tmr_err_o
 );
+
+  logic [PwmWidth-1:0] chan_err;
+  assign tmr_err_o = |chan_err;
 
   localparam int unsigned AddrWidth = 10;
 
@@ -63,43 +72,46 @@ module pwm_wrapper #(
                                          & (device_addr_i[AddrWidth-1:PwmIdxOffset] == pwm_idx)
                                          & ~device_addr_i[PwmIdxOffset-1];
 
-    always @(posedge clk_i or negedge rst_ni) begin
-      if (!rst_ni) begin
-        counter_q       <= '0;
-        pulse_width_q   <= '0;
-      end else begin
-        if (counter_en) begin
-          counter_q     <= data_d;
-        end
-        if (pulse_width_en) begin
-          pulse_width_q <= data_d;
-        end
-      end
-    end
     // Prescaler: one tick every prescale_q + 1 clocks.
     assign prescale_en = device_req_i & device_we_i & sel_pre
                          & (device_addr_i[AddrWidth-1:2] == (AddrWidth-2)'(i));
     assign tick        = (tick_cnt_q == '0);
 
-    always_ff @(posedge clk_i or negedge rst_ni) begin
-      if (!rst_ni) begin
-        prescale_q <= '0;
-        tick_cnt_q <= '0;
-      end else begin
-        if (prescale_en) prescale_q <= device_wdata_i[15:0];
-        tick_cnt_q <= tick ? prescale_q : tick_cnt_q - 16'd1;
-      end
+    logic [PwmCtrSize-1:0] counter_d, pulse_width_d;
+    logic [15:0]           prescale_d, tick_cnt_d;
+    logic                  reg_err, pwm_err;
+
+    always_comb begin
+      counter_d     = counter_en     ? data_d : counter_q;
+      pulse_width_d = pulse_width_en ? data_d : pulse_width_q;
+      prescale_d    = prescale_en ? device_wdata_i[15:0] : prescale_q;
+      tick_cnt_d    = tick ? prescale_q : tick_cnt_q - 16'd1;
     end
 
+    tmr_reg #(
+      .Width     (2 * PwmCtrSize + 32),
+      .ResetValue('0),
+      .Enable    (Tmr)
+    ) u_regs (
+      .clk_i (clk_i),
+      .rst_ni(rst_ni),
+      .d_i   ({counter_d, pulse_width_d, prescale_d, tick_cnt_d}),
+      .q_o   ({counter_q, pulse_width_q, prescale_q, tick_cnt_q}),
+      .err_o (reg_err)
+    );
+    assign chan_err[i] = reg_err | pwm_err;
+
     pwm #(
-      .CtrSize( PwmCtrSize )
+      .CtrSize( PwmCtrSize ),
+      .Tmr    ( Tmr        )
     ) u_pwm (
       .clk_i        (clk_i),
       .rst_ni       (rst_ni),
       .pulse_width_i(pulse_width_q),
       .max_counter_i(counter_q),
       .tick_i       (tick),
-      .modulated_o  (pwm_o[i])
+      .modulated_o  (pwm_o[i]),
+      .tmr_err_o    (pwm_err)
     );
   end : gen_pwm
 

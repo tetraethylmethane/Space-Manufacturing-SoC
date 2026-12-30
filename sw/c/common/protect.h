@@ -122,7 +122,8 @@ static inline void syswdt_clear_cause(uint32_t base) { DEV_WRITE(base + SYSWDT_C
 #define ERRCNT_SEM_UNCORRECTABLE 12
 #define ERRCNT_DRAM_CORRECTED 13
 #define ERRCNT_DRAM_UNCORRECTABLE 14
-#define ERRCNT_EVENTS 15
+#define ERRCNT_PERIPH_TMR 15  // a voted peripheral copy disagreed (C2 and up)
+#define ERRCNT_EVENTS 16
 
 static inline uint32_t errcnt_read(uint32_t base, int n) { return DEV_READ(base + ERRCNT_COUNT(n)); }
 

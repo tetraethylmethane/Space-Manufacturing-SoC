@@ -46,6 +46,10 @@
 // While pause_i is high (the image loader holds the core in reset) the count
 // stays at TIMEOUT.
 // Other offsets read as 0 and ignore writes.
+//
+// With Tmr set, the state (the reset output included) is held in tmr_reg
+// (three copies, voted, rewritten every clock), and tmr_err_o is high while
+// the copies disagree.
 module sys_wdt #(
   parameter logic [31:0] Key            = 32'h5AFE_C0DE,
   parameter logic [31:0] DefaultTimeout = 32'd100_000_000,
@@ -55,7 +59,8 @@ module sys_wdt #(
   parameter int unsigned ResetClocks    = 16,
   parameter int unsigned AddrWidth      = 32,
   parameter int unsigned DataWidth      = 32,
-  parameter int unsigned RegAddr        = 12
+  parameter int unsigned RegAddr        = 12,
+  parameter bit          Tmr            = 1'b0
 ) (
   input  logic clk_i,
   input  logic rst_ni,   // power-on reset only
@@ -72,7 +77,8 @@ module sys_wdt #(
   input  logic resync_i,    // a core was outvoted: reset within RESYNC clocks
   input  logic pause_i,     // hold the count (the image loader has the core)
   output logic rst_no,      // SoC reset, low for ResetClocks clocks
-  output logic reset_o      // pulses when a reset starts
+  output logic reset_o,     // pulses when a reset starts
+  output logic tmr_err_o
 );
 
   localparam logic [RegAddr-1:0] CtrlReg    = RegAddr'('h00);
@@ -122,82 +128,116 @@ module sys_wdt #(
                      sw_reset   ? CauseSoftware :
                      resync_due ? CauseResync   : CauseTimeout;
 
-  always_ff @(posedge clk_i or negedge rst_ni) begin
-    if (!rst_ni) begin
-      enable_q  <= 1'b0;
-      timeout_q <= DefaultTimeout;
-      count_q   <= DefaultTimeout;
-      resync_q  <= DefaultResync;
-      pend_q    <= '0;
-      pending_q <= 1'b0;
-      quiet_q   <= '0;
-      streak_q  <= '0;
-      resync_off_q <= 1'b0;
-      cause_q   <= '0;
-      resets_q  <= '0;
-      hold_q    <= '0;
-    end else begin
-      if (!enable_q && wr && reg_addr == TimeoutReg) begin
-        timeout_q <= (device_wdata_i == '0) ? 32'd1 : device_wdata_i;
-      end
-      if (!enable_q && wr && reg_addr == ResyncReg) begin
-        resync_q <= (device_wdata_i == '0) ? 32'd1 : device_wdata_i;
-      end
+  typedef struct packed {
+    logic             enable;
+    logic [31:0]      timeout, count, resync, pend, quiet;
+    logic             pending, resync_off;
+    logic [7:0]       streak;
+    logic [2:0]       cause;
+    logic [15:0]      resets;
+    logic [HoldW-1:0] hold;
+    logic             rst_n;
+  } state_t;
+  // Reset value from a constant function: an assignment pattern with a
+  // parameter in it trips Verilator's WIDTHCONCAT when the parent passes an
+  // unsized value.
+  function automatic state_t state_reset();
+    state_t r = '0;
+    r.timeout = DefaultTimeout;
+    r.count   = DefaultTimeout;
+    r.resync  = DefaultResync;
+    r.rst_n   = 1'b1;
+    return r;
+  endfunction
+  localparam state_t StateReset = state_reset();
+  state_t s_q, s_d;
 
-      // The resync deadline: started by resync_i, ended by any reset. A
-      // full RESYNC window without a mismatch ends a streak.
-      if (fire || in_reset) begin
-        pending_q <= 1'b0;
-        pend_q    <= '0;
-        quiet_q   <= '0;
-      end else if (pending_q) begin
-        if (pend_q != '0) pend_q <= pend_q - 32'd1;
-      end else if (resync_i && !resync_off_q) begin
-        pending_q <= 1'b1;
-        pend_q    <= resync_q;
-      end else if (resync_i) begin
-        quiet_q   <= '0;
-      end else if (streak_q != '0) begin
-        if (quiet_q >= resync_q) streak_q <= '0;
-        else                     quiet_q  <= quiet_q + 32'd1;
-      end
-      if (fire && cause_d == CauseResync) begin
-        if (streak_q != '1) streak_q <= streak_q + 8'd1;
-        if (32'(streak_q) + 1 >= MaxStreak) resync_off_q <= 1'b1;
-      end
-      if (wr && reg_addr == CtrlReg && device_wdata_i[1]) resync_off_q <= 1'b1;
-      if (resync_off_q) begin
-        pending_q <= 1'b0;
-        pend_q    <= '0;
-      end
-
-      if (fire) begin
-        hold_q  <= HoldW'(ResetClocks);
-        count_q <= timeout_q;
-        cause_q <= cause_d;
-        if (resets_q != '1) resets_q <= resets_q + 16'd1;
-      end else if (in_reset) begin
-        hold_q  <= hold_q - HoldW'(1);
-        count_q <= timeout_q;
-      end else begin
-        if (!enable_q && wr && reg_addr == CtrlReg && device_wdata_i[0]) begin
-          enable_q <= 1'b1;
-          count_q  <= timeout_q;
-        end else if (kick_ok || !enable_q || pause_i) begin
-          count_q <= timeout_q;
-        end else if (count_q != '0) begin
-          count_q <= count_q - 32'd1;
-        end
-        if (wr && reg_addr == CauseReg && is_key) cause_q <= '0;
-      end
-    end
-  end
-
+  assign enable_q     = s_q.enable;
+  assign timeout_q    = s_q.timeout;
+  assign count_q      = s_q.count;
+  assign resync_q     = s_q.resync;
+  assign pend_q       = s_q.pend;
+  assign quiet_q      = s_q.quiet;
+  assign pending_q    = s_q.pending;
+  assign resync_off_q = s_q.resync_off;
+  assign streak_q     = s_q.streak;
+  assign cause_q      = s_q.cause;
+  assign resets_q     = s_q.resets;
+  assign hold_q       = s_q.hold;
   // Registered so the reset is glitch-free.
-  always_ff @(posedge clk_i or negedge rst_ni) begin
-    if (!rst_ni) rst_no <= 1'b1;
-    else         rst_no <= !(fire || (in_reset && hold_q != HoldW'(1)));
+  assign rst_no       = s_q.rst_n;
+
+  always_comb begin
+    s_d = s_q;
+    if (!enable_q && wr && reg_addr == TimeoutReg) begin
+      s_d.timeout = (device_wdata_i == '0) ? 32'd1 : device_wdata_i;
+    end
+    if (!enable_q && wr && reg_addr == ResyncReg) begin
+      s_d.resync = (device_wdata_i == '0) ? 32'd1 : device_wdata_i;
+    end
+
+    // The resync deadline: started by resync_i, ended by any reset. A
+    // full RESYNC window without a mismatch ends a streak.
+    if (fire || in_reset) begin
+      s_d.pending = 1'b0;
+      s_d.pend    = '0;
+      s_d.quiet   = '0;
+    end else if (pending_q) begin
+      if (pend_q != '0) s_d.pend = pend_q - 32'd1;
+    end else if (resync_i && !resync_off_q) begin
+      s_d.pending = 1'b1;
+      s_d.pend    = resync_q;
+    end else if (resync_i) begin
+      s_d.quiet   = '0;
+    end else if (streak_q != '0) begin
+      if (quiet_q >= resync_q) s_d.streak = '0;
+      else                     s_d.quiet  = quiet_q + 32'd1;
+    end
+    if (fire && cause_d == CauseResync) begin
+      if (streak_q != '1) s_d.streak = streak_q + 8'd1;
+      if (32'(streak_q) + 1 >= MaxStreak) s_d.resync_off = 1'b1;
+    end
+    if (wr && reg_addr == CtrlReg && device_wdata_i[1]) s_d.resync_off = 1'b1;
+    if (resync_off_q) begin
+      s_d.pending = 1'b0;
+      s_d.pend    = '0;
+    end
+
+    if (fire) begin
+      s_d.hold   = HoldW'(ResetClocks);
+      s_d.count  = timeout_q;
+      s_d.cause  = cause_d;
+      if (resets_q != '1) s_d.resets = resets_q + 16'd1;
+    end else if (in_reset) begin
+      s_d.hold   = hold_q - HoldW'(1);
+      s_d.count  = timeout_q;
+    end else begin
+      if (!enable_q && wr && reg_addr == CtrlReg && device_wdata_i[0]) begin
+        s_d.enable = 1'b1;
+        s_d.count  = timeout_q;
+      end else if (kick_ok || !enable_q || pause_i) begin
+        s_d.count = timeout_q;
+      end else if (count_q != '0) begin
+        s_d.count = count_q - 32'd1;
+      end
+      if (wr && reg_addr == CauseReg && is_key) s_d.cause = '0;
+    end
+
+    s_d.rst_n = !(fire || (in_reset && hold_q != HoldW'(1)));
   end
+
+  tmr_reg #(
+    .Width     ($bits(state_t)),
+    .ResetValue(StateReset),
+    .Enable    (Tmr)
+  ) u_state (
+    .clk_i (clk_i),
+    .rst_ni(rst_ni),
+    .d_i   (s_d),
+    .q_o   (s_q),
+    .err_o (tmr_err_o)
+  );
+
   assign reset_o = fire;
 
   always_ff @(posedge clk_i or negedge rst_ni) begin

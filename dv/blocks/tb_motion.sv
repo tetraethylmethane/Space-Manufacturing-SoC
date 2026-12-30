@@ -2,7 +2,7 @@
 // A wire monitor records every STEP rising edge per axis and checks the pin
 // timing the stepper drivers need; the tests check step counts and spacing
 // to the clock.
-module tb_motion;
+module tb_motion #(parameter bit Tmr = 1'b0);
   logic        clk = 1'b0, rst_n = 1'b0;
   logic        req = 1'b0, we = 1'b0;
   logic [3:0]  be = '0;
@@ -23,7 +23,7 @@ module tb_motion;
 
   logic [NumAxes-1:0] step, dir, en, endstop = '0;
 
-  motion dut (
+  motion #(.Tmr(Tmr)) dut (
     .clk_i          (clk),
     .rst_ni         (rst_n),
     .device_req_i   (req),
@@ -36,8 +36,14 @@ module tb_motion;
     .step_o         (step),
     .dir_o          (dir),
     .en_o           (en),
-    .endstop_i      (endstop)
+    .endstop_i      (endstop),
+    .tmr_err_o      ()
   );
+  `include "tmr_upset.svh"
+  if (Tmr) begin : g_upsets
+    `TMR_UPSETS(dut.tmr_err_o, 23, 6, 0: `TMR_FLIP(dut.u_glob) 1: `TMR_FLIP(dut.u_xy) 2: `TMR_FLIP(dut.g_axis[0].u_state) 3: `TMR_FLIP(dut.g_axis[1].u_state) 4: `TMR_FLIP(dut.g_axis[2].u_state) 5: `TMR_FLIP(dut.g_axis[3].u_state))
+  end
+
 
   // ------------------------------------------------------- wire monitor ---
   int cyc = 0;
@@ -385,6 +391,10 @@ module tb_motion;
     check(hold_errs == 0, $sformatf("%0d DIR changes while STEP high", hold_errs));
     check(setup_errs == 0, $sformatf("%0d steps too soon after a DIR change (min %0d)", setup_errs, min_setup));
 
+    if (Tmr) begin
+      check(tmr_flips > 0, "no upsets were injected");
+      $display("  %0d upsets injected into the tmr copies, all outvoted", tmr_flips);
+    end
     finish("tb_motion");
   end
 

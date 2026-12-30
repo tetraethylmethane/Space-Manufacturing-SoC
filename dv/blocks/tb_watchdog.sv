@@ -1,7 +1,7 @@
 // Block test for the heater watchdog at WDOG_BASE. Built with a 200-clock
 // timeout reset value so expiries are quick; the 1 s reset value of the SoC
 // build is only a parameter.
-module tb_watchdog;
+module tb_watchdog #(parameter bit Tmr = 1'b0);
   logic        clk = 1'b0, rst_n = 1'b0;
   logic        req = 1'b0, we = 1'b0;
   logic [3:0]  be = '0;
@@ -22,7 +22,7 @@ module tb_watchdog;
   localparam logic [31:0] Ctrl = Base + 'h00, Timeout = Base + 'h04, Kick = Base + 'h08,
                           Status = Base + 'h0C, Count = Base + 'h10, Expiries = Base + 'h14;
 
-  watchdog #(.DefaultTimeout(Default)) dut (
+  watchdog #(.DefaultTimeout(Default), .Tmr(Tmr)) dut (
     .clk_i          (clk),
     .rst_ni         (rst_n),
     .device_req_i   (req),
@@ -33,8 +33,14 @@ module tb_watchdog;
     .device_rvalid_o(rvalid),
     .device_rdata_o (rdata),
     .heater_en_o    (heater_en),
-    .expired_o      (expired)
+    .expired_o      (expired),
+    .tmr_err_o      ()
   );
+  `include "tmr_upset.svh"
+  if (Tmr) begin : g_upsets
+    `TMR_UPSETS(dut.tmr_err_o, 23, 1, 0: `TMR_FLIP(dut.u_state))
+  end
+
 
   // Clock of the last good kick or clear, and of each heater turn-off.
   int cyc = 0, restart_cyc = 0, off_cyc = 0, offs = 0;
@@ -153,6 +159,10 @@ module tb_watchdog;
     end
     expect_reg(Expiries, 32'hFFFF, "EXPIRIES saturates");
 
+    if (Tmr) begin
+      check(tmr_flips > 0, "no upsets were injected");
+      $display("  %0d upsets injected into the tmr copies, all outvoted", tmr_flips);
+    end
     finish("tb_watchdog");
   end
 

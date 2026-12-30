@@ -174,13 +174,14 @@ Notes:
   every block except this one, the error counters and the debug module for 16
   clocks. An Ibex major alert resets the SoC whether or not it is enabled, and
   so does the resync deadline. It stays enabled through its own resets.
-- **Error counters registers:** COUNT *n* at +0x00 + 4*n* for events 0–14
+- **Error counters registers:** COUNT *n* at +0x00 + 4*n* for events 0–15
   (0 Ibex minor alert, 1 Ibex major alert, 2 Ibex bus alert, 3 bus error
   response to the core, 4 heater watchdog expiry, 5 thermal interlock trip,
   6 system watchdog reset, 7 instruction RAM ECC correction, 8 instruction
   RAM ECC uncorrectable error, 9 triplicated core outvoted, 10 program
   reloaded, 11 SEM correction, 12 SEM uncorrectable error, 13 data RAM ECC
-  correction, 14 data RAM ECC uncorrectable error), LEVEL +0x40, SEEN +0x44 (events since the last
+  correction, 14 data RAM ECC uncorrectable error, 15 peripheral state vote mismatch,
+  C2–C4 only), LEVEL +0x40, SEEN +0x44 (events since the last
   clear), CLEAR +0x48 (write the key). Counts saturate at 2³² − 1 and survive
   a system watchdog reset. An input that stays high counts once.
 - **Scrubber registers**, the same at `0x1001_2000` (instruction RAM) and
@@ -251,3 +252,4 @@ Notes:
 | 23 Dec 2026 | Data RAM populated with 48 KiB, not 64 KiB; addresses unchanged. Its scrubber added at `0x1001_7000`, in unused space after the WP2 block. An access beyond 48 KiB in the data RAM window gets an error response. Error counters gain events 13 and 14 (data RAM ECC). `.data`, `.bss` and the stack move to the data RAM. | With ECC the RAMs' check bits take 7 tiles for the IRAM and 3 for a 48 KiB data RAM; a 64 KiB data RAM (16 + 3.5 tiles) would bring the hardened builds to 79 of 75 tiles. |
 | 1 Nov 2026 | XADC interface populated at its reserved address. | On-chip temperature and supply readings, needed for the power and thermal measurements. |
 | 1 Nov 2026 | I²C master populated at its reserved address. SPI instance set to mode 0 (it was built as mode 1). | First sensor bus. The SPI block test and its timing fix cover mode 0, but the system used mode 1. |
+| 30 Dec 2026 | Error counters gain event 15 (peripheral state vote mismatch, C2–C4); COUNT 15 at +0x3C. Nothing moves. | The voted peripheral state registers report a disagreement as the ECC RAMs report a correction. |

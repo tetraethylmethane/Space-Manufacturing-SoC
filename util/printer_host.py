@@ -35,7 +35,7 @@ TAGS = {
     'P': ['ms', 'a', 'b', 'z', 'e'],
     'L': ['ms', 'layer', 'net_class', 'confidence', 'check', 'action', 'coverage', 'stray', 'raised'],
     'F': ['ms', 'code', 'name', 'detail'],
-    'E': ['ms'] + [f'c{i}' for i in range(15)] + ['resets', 'cause'],
+    'E': ['ms'] + [f'c{i}' for i in range(16)] + ['resets', 'cause'],
 }
 
 

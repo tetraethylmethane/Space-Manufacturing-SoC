@@ -46,6 +46,12 @@
 //
 // Pin timing: STEP is high for PulseCycles. DIR changes only while STEP is
 // low, at least MinInterval - PulseCycles clocks before the next step.
+//
+// With Tmr set, the control state (run, enables, CoreXY limits, queue
+// pointers, the step generators, positions and per-axis registers) is held in
+// tmr_reg (three copies, voted, rewritten every clock), and tmr_err_o is high
+// while the copies disagree. The queued segments themselves sit in LUT RAM
+// and are not triplicated.
 module motion #(
   parameter int unsigned NumAxes     = 4,
   parameter int unsigned Depth       = 16,   // segments per axis queue
@@ -54,7 +60,8 @@ module motion #(
   parameter int unsigned XyTol       = 0,    // CoreXY overtravel allowed past the trigger point, in steps
   parameter int unsigned AddrWidth   = 32,
   parameter int unsigned DataWidth   = 32,
-  parameter int unsigned RegAddr     = 12
+  parameter int unsigned RegAddr     = 12,
+  parameter bit          Tmr         = 1'b0
 ) (
   input  logic clk_i,
   input  logic rst_ni,
@@ -70,7 +77,8 @@ module motion #(
   output logic [NumAxes-1:0] step_o,
   output logic [NumAxes-1:0] dir_o,
   output logic [NumAxes-1:0] en_o,
-  input  logic [NumAxes-1:0] endstop_i
+  input  logic [NumAxes-1:0] endstop_i,
+  output logic               tmr_err_o
 );
 
   localparam int unsigned PtrW = $clog2(Depth);
@@ -109,17 +117,40 @@ module motion #(
 
   assign abort = wr && glob_hit && reg_addr[3:2] == 2'd0 && device_wdata_i[1];
 
-  always_ff @(posedge clk_i or negedge rst_ni) begin
-    if (!rst_ni) begin
-      run_q    <= 1'b0;
-      enable_q <= '0;
-      corexy_q <= 1'b0;
-    end else if (wr && glob_hit) begin
-      if (reg_addr[3:2] == 2'd0) run_q    <= device_wdata_i[0];
-      if (reg_addr[3:2] == 2'd2) enable_q <= device_wdata_i[NumAxes-1:0];
-      if (reg_addr[3:2] == 2'd3) corexy_q <= device_wdata_i[0];
+  typedef struct packed {
+    logic               run, corexy;
+    logic [NumAxes-1:0] enable;
+  } glob_t;
+  glob_t glob_q, glob_d;
+  logic  glob_err;
+  logic [NumAxes-1:0] axis_err;
+  logic               xy_err;
+  assign tmr_err_o = glob_err || xy_err || |axis_err;
+
+  assign run_q    = glob_q.run;
+  assign corexy_q = glob_q.corexy;
+  assign enable_q = glob_q.enable;
+
+  always_comb begin
+    glob_d = glob_q;
+    if (wr && glob_hit) begin
+      if (reg_addr[3:2] == 2'd0) glob_d.run    = device_wdata_i[0];
+      if (reg_addr[3:2] == 2'd2) glob_d.enable = device_wdata_i[NumAxes-1:0];
+      if (reg_addr[3:2] == 2'd3) glob_d.corexy = device_wdata_i[0];
     end
   end
+
+  tmr_reg #(
+    .Width     ($bits(glob_t)),
+    .ResetValue('0),
+    .Enable    (Tmr)
+  ) u_glob (
+    .clk_i (clk_i),
+    .rst_ni(rst_ni),
+    .d_i   (glob_d),
+    .q_o   (glob_q),
+    .err_o (glob_err)
+  );
   assign en_o = enable_q;
 
   // Per-axis state visible to the bus, driven from inside each axis.
@@ -162,23 +193,50 @@ module motion #(
   end
   assign xy_stop = |xy_over;
 
-  always_ff @(posedge clk_i or negedge rst_ni) begin
-    if (!rst_ni) begin
-      pos_wr_q <= 1'b0;
-      xy_lim_q <= '{default: '0};
-      xy_ext_q <= '{default: '0};
-    end else begin
-      pos_wr_q <= wr && axis_hit && axis_reg == 3'd4 && axis_sel < 3'd2;
-      for (int c = 0; c < 2; c++) begin
-        if (!es_in[c] || pos_wr_q) begin
-          xy_lim_q[c] <= xy_now[c];
-          xy_ext_q[c] <= xy_now[c];
-        end else if (xy_deeper[c]) begin
-          xy_ext_q[c] <= xy_now[c];
-        end
+  typedef struct packed {
+    logic               pos_wr;
+    logic signed [32:0] lim1, lim0, ext1, ext0;
+  } xy_t;
+  xy_t xy_q, xy_d;
+
+  assign pos_wr_q    = xy_q.pos_wr;
+  assign xy_lim_q[0] = xy_q.lim0;
+  assign xy_lim_q[1] = xy_q.lim1;
+  assign xy_ext_q[0] = xy_q.ext0;
+  assign xy_ext_q[1] = xy_q.ext1;
+
+  always_comb begin
+    logic signed [32:0] lim [2], ext [2];
+    lim[0] = xy_lim_q[0];
+    lim[1] = xy_lim_q[1];
+    ext[0] = xy_ext_q[0];
+    ext[1] = xy_ext_q[1];
+    for (int c = 0; c < 2; c++) begin
+      if (!es_in[c] || pos_wr_q) begin
+        lim[c] = xy_now[c];
+        ext[c] = xy_now[c];
+      end else if (xy_deeper[c]) begin
+        ext[c] = xy_now[c];
       end
     end
+    xy_d.pos_wr = wr && axis_hit && axis_reg == 3'd4 && axis_sel < 3'd2;
+    xy_d.lim0   = lim[0];
+    xy_d.lim1   = lim[1];
+    xy_d.ext0   = ext[0];
+    xy_d.ext1   = ext[1];
   end
+
+  tmr_reg #(
+    .Width     ($bits(xy_t)),
+    .ResetValue('0),
+    .Enable    (Tmr)
+  ) u_xy (
+    .clk_i (clk_i),
+    .rst_ni(rst_ni),
+    .d_i   (xy_d),
+    .q_o   (xy_q),
+    .err_o (xy_err)
+  );
 
   // ---------------------------------------------------------------- axes ---
 
@@ -211,28 +269,8 @@ module motion #(
       end
     end
 
-    always_ff @(posedge clk_i or negedge rst_ni) begin
-      if (!rst_ni) begin
-        wptr_q  <= '0;
-        rptr_q  <= '0;
-        level_q <= '0;
-      end else if (flush) begin
-        wptr_q  <= '0;
-        rptr_q  <= '0;
-        level_q <= '0;
-      end else begin
-        if (push && !full) wptr_q <= wptr_q + 1'b1;
-        if (pop)           rptr_q <= rptr_q + 1'b1;
-        level_q <= level_q + LvlW'(push && !full) - LvlW'(pop);
-      end
-    end
-
     // Endstop input: synchronise, then apply polarity.
     logic [1:0] es_sync_q;
-    always_ff @(posedge clk_i or negedge rst_ni) begin
-      if (!rst_ni) es_sync_q <= '0;
-      else         es_sync_q <= {es_sync_q[0], endstop_i[a]};
-    end
     assign es_in[a] = es_sync_q[1] ~^ cfg_q[2];
 
     // Segment execution.
@@ -271,56 +309,6 @@ module motion #(
       return (i < 24'(MinInterval)) ? 24'(MinInterval) : i;
     endfunction
 
-    always_ff @(posedge clk_i or negedge rst_ni) begin
-      if (!rst_ni) begin
-        active_q  <= 1'b0;
-        dir_q     <= 1'b0;
-        dir_pin_q <= 1'b0;
-        step_q    <= 1'b0;
-        timer_q   <= '0;
-        cur_q     <= '0;
-        left_q    <= '0;
-        add_q     <= '0;
-        pulse_q   <= '0;
-        pos_q     <= '0;
-      end else begin
-        // STEP pulse width.
-        if (pulse_q != '0) begin
-          pulse_q <= pulse_q - 1'b1;
-          if (pulse_q == PulseW'(1)) step_q <= 1'b0;
-        end
-        // DIR pin follows the segment's DIR, but only while STEP is low.
-        if (!step_q) dir_pin_q <= dir_q ^ cfg_q[0];
-
-        if (flush) begin
-          active_q <= 1'b0;
-        end else begin
-          if (active_q && !expire) timer_q <= timer_q - 24'd1;
-
-          if (expire && left_q != '0) begin
-            step_q   <= 1'b1;
-            pulse_q  <= PulseW'(PulseCycles);
-            pos_q    <= pos_q + (dir_q ? 32'sd1 : -32'sd1);
-            left_q   <= left_q - 16'd1;
-            cur_q    <= next_int;
-            timer_q  <= next_int[23:0];
-          end
-          if (expire && last) active_q <= 1'b0;
-
-          if (load) begin
-            active_q <= 1'b1;
-            dir_q    <= head.dir;
-            left_q   <= head.count;
-            add_q    <= head.add;
-            cur_q    <= {1'b0, clamp_start(head.interval)};
-            timer_q  <= clamp_start(head.interval);
-          end
-        end
-
-        if (wr && sel && axis_reg == 3'd4) pos_q <= $signed(device_wdata_i);
-      end
-    end
-
     assign step_o[a] = step_q;
     assign dir_o[a]  = dir_pin_q;
     assign active[a]   = active_q;
@@ -330,26 +318,121 @@ module motion #(
     assign es_hit[a]   = es_hit_q;
     assign overflow[a] = ovf_q;
 
-    // Bus-written per-axis registers and sticky flags.
-    always_ff @(posedge clk_i or negedge rst_ni) begin
-      if (!rst_ni) begin
-        stage_int_q <= '0;
-        stage_add_q <= '0;
-        cfg_q       <= '0;
-        es_hit_q    <= 1'b0;
-        ovf_q       <= 1'b0;
+    // The axis state, voted as one register.
+    typedef struct packed {
+      logic [PtrW-1:0]    wptr, rptr;
+      logic [LvlW-1:0]    level;
+      logic [1:0]         es_sync;
+      logic               active, dir, dir_pin, step;
+      logic [23:0]        timer;
+      logic [24:0]        cur;
+      logic [15:0]        left;
+      logic signed [15:0] add;
+      logic [PulseW-1:0]  pulse;
+      logic signed [31:0] pos;
+      logic [23:0]        stage_int;
+      logic signed [15:0] stage_add;
+      logic [3:0]         cfg;
+      logic               es_hit, ovf;
+    } axis_t;
+    axis_t s_q, s_d;
+
+    assign wptr_q      = s_q.wptr;
+    assign rptr_q      = s_q.rptr;
+    assign level_q     = s_q.level;
+    assign es_sync_q   = s_q.es_sync;
+    assign active_q    = s_q.active;
+    assign dir_q       = s_q.dir;
+    assign dir_pin_q   = s_q.dir_pin;
+    assign step_q      = s_q.step;
+    assign timer_q     = s_q.timer;
+    assign cur_q       = s_q.cur;
+    assign left_q      = s_q.left;
+    assign add_q       = s_q.add;
+    assign pulse_q     = s_q.pulse;
+    assign pos_q       = s_q.pos;
+    assign stage_int_q = s_q.stage_int;
+    assign stage_add_q = s_q.stage_add;
+    assign cfg_q       = s_q.cfg;
+    assign es_hit_q    = s_q.es_hit;
+    assign ovf_q       = s_q.ovf;
+
+    always_comb begin
+      s_d = s_q;
+
+      // Queue pointers.
+      if (flush) begin
+        s_d.wptr  = '0;
+        s_d.rptr  = '0;
+        s_d.level = '0;
       end else begin
-        if (wr && sel && axis_reg == 3'd0) stage_int_q <= device_wdata_i[23:0];
-        if (wr && sel && axis_reg == 3'd1) stage_add_q <= device_wdata_i[15:0];
-        if (wr && sel && axis_reg == 3'd5) cfg_q       <= device_wdata_i[3:0];
-        if (wr && sel && axis_reg == 3'd3) begin
-          if (device_wdata_i[3]) es_hit_q <= 1'b0;
-          if (device_wdata_i[4]) ovf_q    <= 1'b0;
-        end
-        if (es_stop)      es_hit_q <= 1'b1;
-        if (push && full) ovf_q    <= 1'b1;
+        if (push && !full) s_d.wptr = wptr_q + 1'b1;
+        if (pop)           s_d.rptr = rptr_q + 1'b1;
+        s_d.level = level_q + LvlW'(push && !full) - LvlW'(pop);
       end
+
+      // Endstop synchroniser.
+      s_d.es_sync = {es_sync_q[0], endstop_i[a]};
+
+      // STEP pulse width.
+      if (pulse_q != '0) begin
+        s_d.pulse = pulse_q - 1'b1;
+        if (pulse_q == PulseW'(1)) s_d.step = 1'b0;
+      end
+      // DIR pin follows the segment's DIR, but only while STEP is low.
+      if (!step_q) s_d.dir_pin = dir_q ^ cfg_q[0];
+
+      // Segment execution.
+      if (flush) begin
+        s_d.active = 1'b0;
+      end else begin
+        if (active_q && !expire) s_d.timer = timer_q - 24'd1;
+
+        if (expire && left_q != '0) begin
+          s_d.step  = 1'b1;
+          s_d.pulse = PulseW'(PulseCycles);
+          s_d.pos   = pos_q + (dir_q ? 32'sd1 : -32'sd1);
+          s_d.left  = left_q - 16'd1;
+          s_d.cur   = next_int;
+          s_d.timer = next_int[23:0];
+        end
+        if (expire && last) s_d.active = 1'b0;
+
+        if (load) begin
+          s_d.active = 1'b1;
+          s_d.dir    = head.dir;
+          s_d.left   = head.count;
+          s_d.add    = head.add;
+          s_d.cur    = {1'b0, clamp_start(head.interval)};
+          s_d.timer  = clamp_start(head.interval);
+        end
+      end
+
+      if (wr && sel && axis_reg == 3'd4) s_d.pos = $signed(device_wdata_i);
+
+      // Bus-written per-axis registers and sticky flags.
+      if (wr && sel && axis_reg == 3'd0) s_d.stage_int = device_wdata_i[23:0];
+      if (wr && sel && axis_reg == 3'd1) s_d.stage_add = device_wdata_i[15:0];
+      if (wr && sel && axis_reg == 3'd5) s_d.cfg       = device_wdata_i[3:0];
+      if (wr && sel && axis_reg == 3'd3) begin
+        if (device_wdata_i[3]) s_d.es_hit = 1'b0;
+        if (device_wdata_i[4]) s_d.ovf    = 1'b0;
+      end
+      if (es_stop)      s_d.es_hit = 1'b1;
+      if (push && full) s_d.ovf    = 1'b1;
     end
+
+    tmr_reg #(
+      .Width     ($bits(axis_t)),
+      .ResetValue('0),
+      .Enable    (Tmr)
+    ) u_state (
+      .clk_i (clk_i),
+      .rst_ni(rst_ni),
+      .d_i   (s_d),
+      .q_o   (s_q),
+      .err_o (axis_err[a])
+    );
 
     logic [24:0] unused_next_int;
     assign unused_next_int = next_int;

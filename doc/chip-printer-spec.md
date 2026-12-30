@@ -242,7 +242,7 @@ time in milliseconds since reset, so logs from different runs line up.
 | `P` | A, B, Z, E positions in steps | on each move end |
 | `L` | layer number, classifier class, confidence, classical-check verdict, action, then the classical check's coverage (%), stray pixel count and the share of the path that rose (%) | once per layer |
 | `F` | fault code, detail | when it happens |
-| `E` | the 15 error counters (`0x1001_0000`), then the system watchdog's RESETS and CAUSE | 1 Hz |
+| `E` | the 16 error counters (`0x1001_0000`), then the system watchdog's RESETS and CAUSE | 1 Hz |
 
 Example: `T,123450,215.5,90.0,60.2,41,1840`
 
@@ -377,3 +377,4 @@ own channel, and the firmware had to home X and Y by polling.)
 | 28 Dec 2026 | Section 4: `M24` (resume) and the `;END` marker; section 4.1, the printer firmware; section 6: the L record's two classical-check fields, and the E record carries all 15 error counters. Motion: the CoreXY endstop compare made signed (homing that triggered at coordinate 0 ran through the endstop). Later the same day: section 4.1, acceleration in the planner and the height map in the layer check; section 6, the L record's third field. |
 | 29 Dec 2026 | Section 2.1: Z 10 mm/s and 200 mm/s², E 30 mm/s, the values the firmware uses (were 5 mm/s, 100 mm/s² and 25 mm/s). The values are now kept in `data/printer_params.json`; the printer's requirements are in [printer-requirements.md](printer-requirements.md). |
 | 29 Dec 2026 | Section 3 and item 7: an electrical pressure gauge on VAUX2; section 6: the T record carries its raw code. Section 4.1: a lower set point is reached on a ramp, without a dip; section 5: the runaway check after a set point is lowered (before, lowering the hot end by more than 15 °C was taken for a runaway). |
+| 30 Dec 2026 | Section 6: the E record carries 16 error counters; the new one counts disagreements of the voted peripheral state registers (C2–C4). |
