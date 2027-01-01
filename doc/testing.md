@@ -20,7 +20,7 @@ Needs Verilator 5 (uses `--binary --timing`). Takes about a minute.
 
 The PWM, motion, heater watchdog, thermal interlock and system watchdog
 testbenches run a second time with the voted state registers of C2 and C3
-(`pwm_tmr`, `motion_tmr`, `watchdog_tmr`, `tguard_tmr`, `syswdt_tmr`, built
+(the safety blocks' also in C4) (`pwm_tmr`, `motion_tmr`, `watchdog_tmr`, `tguard_tmr`, `syswdt_tmr`, built
 with `-GTmr=1`). The same checks run while `dv/blocks/tmr_upset.svh` flips a
 random bit of a random copy of the block's state, on average every few tens
 of clocks: every check must still pass, the block's mismatch output must
@@ -403,7 +403,8 @@ Two more targets and multi-bit upsets were added on 31 Dec 2026. Target
 `core` flips other flip-flops of the core (ten registers of the decode and
 fetch stages). Target `periph` flips the state of the motion, PWM, heater
 watchdog, thermal interlock and system watchdog blocks: copy 0 of the voted
-state in C2 and C3, the plain register in C0, C1 and C4. `--width n` flips n
+state in C2 and C3, and of the safety blocks (indices 7 to 10) in C4; the
+plain register otherwise. `--width n` flips n
 adjacent bits. With `JOB=fi4` a run is the whole four-layer job. In the
 kernel workload (`fi_workload`) peripheral faults are all masked, because the
 kernel does not use the peripherals and does not report event 15. Use the

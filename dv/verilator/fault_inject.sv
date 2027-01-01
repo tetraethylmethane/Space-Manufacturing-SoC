@@ -120,14 +120,27 @@ module fault_inject #(
   end
 
   // Target 7: the state register of a peripheral, copy 0 when it is voted.
-  if (HardenConfig == 2 || HardenConfig == 3) begin : g_periph_tmr  // as PeriphTmr
+  // PERIPH names the motion and PWM registers, SAFETY those of the safety
+  // blocks, as PeriphTmr and SafetyTmr in ibex_demo_system.sv (C4SafetyTmr
+  // at its default).
+  if (HardenConfig == 2 || HardenConfig == 3) begin : g_periph_tmr
 `define PERIPH(P) P.g_tmr.q0
+`define SAFETY(P) P.g_tmr.q0
 `include "fault_inject_periph.svh"
 `undef PERIPH
+`undef SAFETY
+  end else if (HardenConfig == 4) begin : g_periph_safety
+`define PERIPH(P) P.g_plain.q
+`define SAFETY(P) P.g_tmr.q0
+`include "fault_inject_periph.svh"
+`undef PERIPH
+`undef SAFETY
   end else begin : g_periph_plain
 `define PERIPH(P) P.g_plain.q
+`define SAFETY(P) P.g_plain.q
 `include "fault_inject_periph.svh"
 `undef PERIPH
+`undef SAFETY
   end
 
   /* verilator lint_on WIDTH */

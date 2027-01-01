@@ -23,7 +23,7 @@ One parameter, `HardenConfig`, selects what is hardened
 | C1 | Register-file ECC | ECC on main RAM (39/32 Hsiao), scrubber |
 | C2 | C1 + hardened core (PC increment check, multi-bit enables, response checks) and shadow CSRs; peripheral state registers voted (since 30 Dec 2026) | As C1 |
 | C3 | C2 + lockstep (a second core two cycles behind) + bus integrity bits | As C1, check bits passed to the core |
-| C4 | Three C2 cores, outputs voted bit by bit; peripherals not voted (they do not fit, see below) | As C1 |
+| C4 | Three C2 cores, outputs voted bit by bit; of the peripherals only the safety blocks voted (the rest does not fit, see below) | As C1 |
 
 Ibex ties all of these to `SecureIbex`. A vendor patch
 (`vendor/patches/lowrisc_ibex/0002-Separate-hardening-switches.patch`) gives
@@ -129,14 +129,40 @@ hierarchical utilisation of the routed C2 build against C1 (no voting):
 | Total | | | about +5,670 |
 
 Most of it is the voter and the mismatch detector on every state bit, which
-the `keep` attributes stop the tools from sharing. C4 is built **without**
-the voted peripherals: with them it needed 36,957 LUTs, more than the
-XC7S50's 32,600, and placement failed. Its peripherals are plain, as in C1.
-Voting only the safety-related state in C4 (the watchdogs, the thermal
-interlock and the four heater channels, about 2,200 LUTs) would bring it to
-about 29,000 LUTs, 89 % of the device, where 35 MHz is not assured. That,
-or a larger device, is future work. C4's debug module also grew from about
-1,000 to 3,347 LUTs in the failed build, not yet explained.
+the `keep` attributes stop the tools from sharing. C4 with every
+peripheral voted needed 36,957 LUTs, more than the XC7S50's 32,600, and
+placement failed. The C4 35 MHz column above is C4 with plain peripherals.
+
+### C4 with the safety blocks voted (1 Jan 2027)
+
+C4 now votes only the safety blocks: the heater watchdog, the thermal
+interlock and the system watchdog (`C4SafetyTmr`, on by default). Motion and
+PWM stay plain. Board build, same settings (`nobrampwr perf`):
+
+| | C4 plain peripherals | C4 safety blocks voted |
+|---|---|---|
+| LUTs | 26,985 (83 %) | 28,379 (87 %, +121 % on C0) |
+| FFs | 19,157 | 20,301 |
+| BRAM tiles | 74.5 | 74.5 |
+| WNS at 35 MHz | +0.477 ns | +0.512 ns |
+
+| Block, C4 | Plain LUTs | Voted LUTs | Added |
+|---|---|---|---|
+| Thermal interlock | 290 | 998 | +708 |
+| System watchdog | 330 | 737 | +407 |
+| Heater watchdog | 146 | 316 | +170 |
+
+The whole design grows by 1,394 LUTs. A PWM upset can still turn a heater
+on; the voted interlock and heater watchdog then turn it off. Voting C4's
+motion and PWM state, or a larger device, is future work.
+
+C4's debug module reports about 3,000 LUTs against 1,043 in C1, with the
+same registers (896 flip-flops in both). The extra LUTs, mostly under
+`i_dm_sba` (983 LUTs, 3 flip-flops) and `i_dm_csrs`, take their inputs from
+the registers of every peripheral and of all three cores: they are the bus's
+read-data multiplexer, which Vivado merged into the debug module's hierarchy
+when it flattened the design. The debug module itself does not grow, and
+leaving it out would save about its C1 size, not 3,000 LUTs.
 
 The like-for-like cost of the core mechanisms is therefore the 29 Dec table
 above (C2 +31 %, C3 +59 %, C4 +109 %); the peripheral voting adds a further
