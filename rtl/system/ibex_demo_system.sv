@@ -54,8 +54,16 @@ module ibex_demo_system #(
   //      state (tmr_reg) in the motion, PWM, heater watchdog, thermal
   //      interlock and system watchdog blocks
   //   3  2 + lockstep core and bus integrity bits
-  //   4  2 + three cores voting (no lockstep)
+  //   4  2 + three cores voting (no lockstep); of the voted peripheral
+  //      state only the safety blocks' (see C4SafetyTmr)
   parameter int unsigned        HardenConfig   = 0,
+  // C4 only: vote the state of the safety blocks (heater watchdog, thermal
+  // interlock, system watchdog), which turn the heaters off on their own.
+  // Motion and PWM stay plain: with them voted as well C4 needs about 37,000
+  // LUTs, more than the XC7S50's 32,600; with the safety blocks alone it
+  // needs 28,379 and meets 35 MHz (1 Jan 2027). 0 gives plain peripherals.
+  // dv/verilator/fault_inject.sv assumes the default.
+  parameter bit                 C4SafetyTmr    = 1'b1,
   // Reset values of the timeouts, in clocks: heater watchdog 1 s, system
   // watchdog 2 s, interlock stale limit 100 ms, camera frame 2 s.
   parameter logic [31:0]        WdogTimeout    = 32'(ClockFrequency),
@@ -165,10 +173,11 @@ module ibex_demo_system #(
   localparam bit CoreLockstep  = HardenConfig == 3;
   localparam bit CoreBusIntg   = HardenConfig == 3;
   localparam bit CoreTmr       = HardenConfig == 4;
-  // C2 and C3 only: with the voted peripheral state C4 needs about 37,000
-  // LUTs, more than the XC7S50's 32,600 (31 Dec 2026), so its peripherals
-  // are plain.
+  // Voted peripheral state: motion and PWM in C2 and C3; the safety blocks
+  // (heater watchdog, thermal interlock, system watchdog) in C2, C3 and,
+  // with C4SafetyTmr, C4.
   localparam bit PeriphTmr     = HardenConfig == 2 || HardenConfig == 3;
+  localparam bit SafetyTmr     = PeriphTmr || (CoreTmr && C4SafetyTmr);
 
   localparam logic [31:0] DEBUG_START    = soc_pkg::DEBUG_BASE;
   localparam logic [31:0] DEBUG_MASK     = ~(soc_pkg::DEBUG_SIZE-1);
@@ -892,7 +901,7 @@ module ibex_demo_system #(
 
   watchdog #(
     .DefaultTimeout(WdogTimeout),
-    .Tmr           (PeriphTmr)
+    .Tmr           (SafetyTmr)
   ) u_wdog (
     .clk_i (clk_sys_i),
     .rst_ni(rst_soc_n),
@@ -929,7 +938,7 @@ module ibex_demo_system #(
     .ChanLo      ({12'd1895, 12'd64, 12'd64}),
     .ChanHi      ({12'd2911, 12'd4031, 12'd4031}),
     .DefaultStale(TguardStale),
-    .Tmr         (PeriphTmr)
+    .Tmr         (SafetyTmr)
   ) u_tguard (
     .clk_i (clk_sys_i),
     .rst_ni(rst_soc_n),
@@ -956,7 +965,7 @@ module ibex_demo_system #(
   sys_wdt #(
     .DefaultTimeout(SysWdtTimeout),
     .DefaultResync (TmrResync),
-    .Tmr           (PeriphTmr)
+    .Tmr           (SafetyTmr)
   ) u_syswdt (
     .clk_i (clk_sys_i),
     .rst_ni(rst_sys_ni),

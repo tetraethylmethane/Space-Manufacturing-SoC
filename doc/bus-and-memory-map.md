@@ -181,7 +181,7 @@ Notes:
   RAM ECC uncorrectable error, 9 triplicated core outvoted, 10 program
   reloaded, 11 SEM correction, 12 SEM uncorrectable error, 13 data RAM ECC
   correction, 14 data RAM ECC uncorrectable error, 15 peripheral state vote mismatch,
-  C2 and C3 only), LEVEL +0x40, SEEN +0x44 (events since the last
+  C2 and C3, and C4's safety blocks), LEVEL +0x40, SEEN +0x44 (events since the last
   clear), CLEAR +0x48 (write the key). Counts saturate at 2³² − 1 and survive
   a system watchdog reset. An input that stays high counts once.
 - **Scrubber registers**, the same at `0x1001_2000` (instruction RAM) and
@@ -253,3 +253,4 @@ Notes:
 | 1 Nov 2026 | XADC interface populated at its reserved address. | On-chip temperature and supply readings, needed for the power and thermal measurements. |
 | 1 Nov 2026 | I²C master populated at its reserved address. SPI instance set to mode 0 (it was built as mode 1). | First sensor bus. The SPI block test and its timing fix cover mode 0, but the system used mode 1. |
 | 30 Dec 2026 | Error counters gain event 15 (peripheral state vote mismatch, C2 and C3; C4 since 31 Dec has plain peripherals); COUNT 15 at +0x3C. Nothing moves. | The voted peripheral state registers report a disagreement as the ECC RAMs report a correction. |
+| 1 Jan 2027 | Event 15 also on C4, from its voted safety blocks (heater watchdog, thermal interlock, system watchdog). Nothing moves. | C4 votes the safety blocks' state; motion and PWM stay plain so that it fits the device. |

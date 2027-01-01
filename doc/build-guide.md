@@ -473,7 +473,7 @@ Build the same design five times, changing one thing at a time:
 | **C1** | `SecureIbex=0` + RF ECC | BRAM ECC, scrubber |
 | **C2** | `SecureIbex=0` + RF ECC, hardened PC, shadow CSRs | C1 + voters on peripheral FSMs |
 | **C3** | `SecureIbex=1` (adds lockstep) | C2 |
-| **C4** | Triplicated core | C1 (peripherals not voted: see below) |
+| **C4** | Triplicated core | C1 + voters on the safety blocks only (see below) |
 
 **As built (21 Nov):** one parameter, `HardenConfig` (0–4), in
 `ibex_demo_system.sv` and as a FuseSoC option. C2 has the hardened core and
@@ -482,10 +482,14 @@ state registers of the PWM, motion, heater watchdog, thermal interlock and
 system watchdog blocks are kept in three copies with a majority vote
 (`rtl/system/tmr_reg.sv`); the next state is computed from the voted value,
 so a flipped copy is rewritten on the next clock, and a disagreement counts
-as error counter event 15. C3 keeps it. C4 does not: with the voted
-peripherals it needs about 37,000 LUTs, more than the XC7S50's 32,600, so
-its peripherals are plain, as in C1 (31 Dec 2026; voting them in C4 is future
-work). The motion queue's memory is not triplicated. C3 adds lockstep and the bus
+as error counter event 15. C3 keeps it. C4 votes only the safety blocks:
+the heater watchdog, the thermal interlock and the system watchdog, which
+turn the heaters off on their own (parameter `C4SafetyTmr`, on by default).
+With motion and PWM voted as well it needs about 37,000 LUTs, more than the
+XC7S50's 32,600; with the safety blocks alone it needs 28,379 and meets
+35 MHz (1 Jan 2027). A PWM upset can still turn a heater on, and the voted
+interlock and heater watchdog then turn it off. Voting C4's motion and PWM
+state is future work. The motion queue's memory is not triplicated. C3 adds lockstep and the bus
 integrity bits, which the ECC RAM supplies from its stored check bits. C4 is
 three cores, each as in C2, whose outputs are voted bit by bit; a core that
 disagrees is outvoted and counted, and the three are back in step after the
